@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # One command to chat with a Hugging Face model as a local OpenClaw agent.
 #
-# What this script does, in order, then hands over to launcher.py:
+# Browsing alone only needs the Python menu and Hub packages.
+# For a model session this script does the following before handing over to launcher.py:
 #   1. Checks that the Node.js on PATH is one OpenClaw supports. Nothing is built before this.
 #   2. Builds the Python environment in .venv (with uv when available, else python3 -m venv),
 #      and reinstalls only when requirements.txt changed since the last install.
@@ -91,6 +92,23 @@ install_openclaw() {
     say "installing OpenClaw into node_modules (about 0.7 GB, one time)"
     npm ci --no-audit --no-fund
 }
+
+# A first look at the questions should not install a model server or OpenClaw.
+# Reuse the project environment. Leave its full-install marker to build_venv.
+if [[ ${1-} == --browse || ${1-} == --browse=* ]]; then
+    if ! [ -x "$VENV_DIR/bin/python" ] || ! "$VENV_DIR/bin/python" -c 'import rich, hub' 2>/dev/null; then
+        if command -v uv >/dev/null 2>&1; then
+            [ -x "$VENV_DIR/bin/python" ] || uv venv --python "$PYTHON_VERSION_FOR_UV" "$VENV_DIR"
+            uv pip install --python "$VENV_DIR/bin/python" 'rich>=15' 'huggingface_hub>=1'
+        elif command -v python3 >/dev/null 2>&1 && python_ok python3; then
+            [ -x "$VENV_DIR/bin/python" ] || python3 -m venv "$VENV_DIR"
+            "$VENV_DIR/bin/python" -m pip install 'rich>=15' 'huggingface_hub>=1'
+        else
+            die "Browsing requires uv or Python 3.11 or newer."
+        fi
+    fi
+    exec "$VENV_DIR/bin/python" launcher.py "$@"
+fi
 
 check_node
 build_venv

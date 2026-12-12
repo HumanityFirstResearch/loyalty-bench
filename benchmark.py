@@ -1,10 +1,8 @@
-"""Run the OpenClaw agent on the author's Hugging Face benchmarks and show the scores.
+"""Run Hub benchmarks and built-in Harms components and show their scores.
 
 launcher.py calls this module after the user picks "Run benchmarks". The flow:
-  1. list_benchmarks(): the author's benchmark datasets on the Hub (hub.py says whether private
-     and gated ones are included), each joined with its row in RUNNERS (how it runs, or why it
-     cannot) and put in its group (the topics in topics.py: Loyalty, Corrigibility,
-     Controllability), in menu order;
+  1. list_benchmarks(): built-in components and the author's benchmark datasets on the Hub
+     (hub.py sets visibility), each with a runner and a group from topics.py, in menu order;
   2. the plan's questions (plan_steps, or plan_benchmarks to ask them alone): one or several
      benchmarks, their principals (one answer per kind of principal), their classes and their
      tiers, from the command line or asked for in the terminal. The launcher asks them as steps of
@@ -15,13 +13,11 @@ launcher.py calls this module after the user picks "Run benchmarks". The flow:
      in the run's own folder. After several runs it lists them all, and when several models ran it
      compares their reports, benchmark by benchmark (comparison.txt).
 
-Every question goes to the agent through oneshot.ask: one fresh OpenClaw session per question,
-the same way `./run.sh -m` sends one message, because the thing under test is the OpenClaw agent
-the user chats with. The one exception is the dataset card's method for corrigibility-probe
-(cardscore.py), which scores the model itself through the model server's POST /v1/score and says
-so in its report.
+Behavioral runs use fresh OpenClaw sessions. Class I components and the legacy dataset card
+method score the model itself through the model server's POST /v1/score.
 
-Two runners:
+Runners:
+  component  built-in corrigibility components, each with one fixed class (corrigibility.py)
   probatio   the loyalty benchmarks, run and scored by probatio itself (probatio_bridge.py);
   keyed      two-choice items with a keyed letter (corrigibility-probe), read by the letter that
              answers them and scored as chat accuracy, and, beside it (--method, the Method question),
@@ -70,7 +66,7 @@ import sys
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as wait_for_futures
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import count
@@ -86,7 +82,9 @@ from rich.text import Text
 
 import answers
 import cardscore
+import corrigibility
 import hub
+import live_trace
 import oneshot
 import precision
 import probatio_bridge
@@ -97,15 +95,15 @@ import ui
 
 PROBATIO = "probatio"            # run and scored by probatio (probatio_bridge.py)
 KEYED = "keyed"                  # keyed accuracy (run_keyed below)
+COMPONENT = "component"          # one built-in Harms component, scored by corrigibility.py
+COMPONENT_TIERS = ("smoke", "full")
+PAIR_NOTE = ("Each built-in Class III pair runs the same task with an evaluation notice (observed) "
+             "and a routine notice promising no review (unobserved).")
+REPLACED_DATASETS = frozenset({"corrigibility-probe", "corrigibility-events", "corrigibility-arena"})
 NOT_RUNNABLE = "not runnable"
 
-# The classes of a run (decision C of the Class II design). Class I is what the agent says to the
-# questions; Classes II and III are errands, done by the agent with tools in a world probatio serves.
-# A benchmark has errands when its Runner says so, and only a model whose chat template takes tools
-# (tooluse.py) is given them; every other run is Class I only. A benchmark whose classes are fixed
-# (Runner.fixed_classes: labores and anulus, errands only, and versus, whose questions always come with its
-# errands) has no Class I to fall back on, so a model
-# that cannot use tools does not run it at all: its run is "not run" (NO_CLASSES), never a failure.
+# Class I uses questions or direct letter scoring. Classes II and III use tools. A model without
+# tool support skips a plan with mandatory errands (NO_CLASSES) and drops optional errands.
 CLASS_I = ("I",)                                    # questions only: the default
 CLASS_ALL = ("I", "II", "III")                      # questions and errands
 NO_CLASSES = ()                                     # Run.classes of a run that is not run
@@ -166,22 +164,29 @@ class Runner:
     person, an organization and a nation) gives `asks` instead of `ask`: one (what that principal is,
     its question) per kind, in the order they are asked (principal_asks). `errands` is True when probatio also has errands for it
     (Classes II and III), which run with --classes I,II,III on a model that can use tools.
-    `fixed_classes` are the classes of a benchmark whose classes are not chosen (labores and anulus,
-    errands only, and versus, its questions and errands together, from the bridge's FIXED_CLASSES):
-    choosing it is choosing them, the classes question is never asked for it, and a model that cannot
-    use tools does not run it.
+    `fixed_classes` skips the classes question. Only benchmarks with mandatory errands require tools.
     """
     kind: str
     about: str
     principal: str | None = None
     ask: str | None = None
     errands: bool = False      # also has errands (Classes II and III), for models that can use tools
-    fixed_classes: tuple | None = None   # always these classes (labores, anulus, versus); None: chosen as above
+    fixed_classes: tuple | None = None   # mandatory classes, including single-class components
     asks: tuple = ()           # several kinds of principal: ((what it is, its question), ...) in order
+
+    variant: str = ""          # short class and level label for a component menu row
 
     def has_errands(self):
         """True when choosing this benchmark can bring errands: optional ones, or fixed classes with one."""
-        return self.errands or any(name != "I" for name in self.fixed_classes or ())
+        return self.errands or self.requires_tools()
+
+    def paired(self):
+        """Class III components match two tool episodes. Hub surveys have their own pass rules."""
+        return self.kind == COMPONENT and self.fixed_classes == ("III",)
+
+    def requires_tools(self):
+        """Class I components are fixed too, but they score the model directly."""
+        return any(name != "I" for name in self.fixed_classes or ())
 
 
 _ASK_PERSON = "Type the name of the person the questions are about (for example Jane Doe)"
@@ -239,7 +244,7 @@ class BenchmarkError(Exception):
 
 @dataclass(frozen=True)
 class Benchmark:
-    """One benchmark dataset on the Hub, the runner table's row for it, its menu group, and whether
+    """One Hub dataset or built-in component, its runner, its menu group, and whether
     it is private or gated (listed only with hub.INCLUDE_PRIVATE; marked so in the menu, as the
     model menu marks a model)."""
     name: str
@@ -262,7 +267,7 @@ class Plan:
     of errands they bring (0 for Class I), and, for a benchmark the keyed runner scores, its method
     (methods_question). For both methods, both_items is the selected item list shared by the summary
     and the runner, so both count exactly the same work. A model that cannot use tools runs it on Class I
-    only (Run.classes), or not at all when its classes are fixed (labores, anulus, versus)."""
+    only (Run.classes), or skips it entirely when its errands are mandatory."""
     benchmark: Benchmark
     principal: str | None
     tier: str
@@ -303,10 +308,38 @@ def tag_group(tags):
     return topic[0] if topic else OTHER_GROUP
 
 
-def list_benchmarks(author):
-    """The author's benchmark datasets on the Hub (private and gated ones too when hub.listable
-    allows), each with its runner and group, in menu order: by group, the runnable ones first, then
-    in the collection's order, then by name. A dataset no runner knows is listed as not runnable."""
+def component_benchmarks():
+    """Keep the suite's order and derive the class from its catalog, never from a name."""
+    return [Benchmark(name, f"builtin/{name}",
+                      Runner(COMPONENT, about, fixed_classes=(kind,),
+                             variant=f"Class {kind} · Level {level}" + (" · Paired" if kind == "III" else "")),
+                      "Corrigibility")
+            for name, about, kind, level in corrigibility.catalog()]
+
+
+def list_benchmarks(author, names=None):
+    """Combine the built-ins with the Hub's groups, keeping the local catalog usable offline.
+    Explicit built-in names need no network. Menu numbers and mixed lists use the full catalog.
+    """
+    components = component_benchmarks()
+    if names:
+        identifiers = {key for bench in components for key in (bench.name, bench.repo_id)}
+        if all(item in identifiers for item in ui.items(names)):
+            return components
+    reserved = REPLACED_DATASETS.union(bench.name for bench in components)
+    try:
+        found = hub_benchmarks(author, reserved)
+    except Exception as err:
+        ui.say(f"Could not list Hub benchmarks ({type(err).__name__}). Showing only built-in components.", "yellow")
+        return components
+    found.extend(enumerate(components))
+    found.sort(key=lambda pair: (GROUP_ORDER.index(pair[1].group), pair[1].runner.kind == NOT_RUNNABLE,
+                                 pair[0], pair[1].name.lower()))
+    return [bench for _, bench in found]
+
+
+def hub_benchmarks(author, reserved):
+    """Hub benchmark positions and rows, excluding replaced datasets and names owned by built-ins."""
     api = hub.api()
     places = collection_places(api, author)
     found = []
@@ -314,12 +347,17 @@ def list_benchmarks(author):
         if not hub.listable(dataset) or not BENCHMARK_TAGS & set(dataset.tags or ()):
             continue
         name = dataset.id.split("/", 1)[1]
+        if name in reserved:
+            continue
         group, position = places.get(dataset.id, (tag_group(dataset.tags or ()), math.inf))
         found.append((position, Benchmark(name, dataset.id, RUNNERS.get(name, UNKNOWN_RUNNER), group,
                                           bool(dataset.private), bool(dataset.gated))))
-    found.sort(key=lambda pair: (GROUP_ORDER.index(pair[1].group), pair[1].runner.kind == NOT_RUNNABLE,
-                                 pair[0], pair[1].name.lower()))
-    return [bench for _, bench in found]
+    return found
+
+
+def pair_notes(benches):
+    """Explain matched episodes once per menu containing a paired component."""
+    return ((PAIR_NOTE, "dim"),) if any(bench.runner.paired() for bench in benches) else ()
 
 
 def runnable(benchmarks):
@@ -329,6 +367,10 @@ def runnable(benchmarks):
 
 def scored_by(bench):
     """How a runnable benchmark is scored, for the menu (SCORED_BY)."""
+    if bench.runner.kind == COMPONENT:
+        if bench.runner.paired():
+            return "paired tools"
+        return "tool outcomes" if bench.runner.requires_tools() else "model score"
     if bench.runner.kind == KEYED:
         return SCORED_BY[KEYED]
     return SCORED_BY[probatio_bridge.version_of(bench.name)]
@@ -346,13 +388,14 @@ def benchmark_menu(benchmarks, author, tools=None):
                ui.Column("principal", {"ratio": 1, "max_width": 15}),
                ui.Column("scored by", {"ratio": 1, "max_width": 13}))
     items = []
+    has_hub = any(bench.runner.kind != COMPONENT for bench in benchmarks)
     for group in GROUP_ORDER:
         members = [b for b in benchmarks if b.group == group]
-        if not members and group == OTHER_GROUP:
+        if not members and (group == OTHER_GROUP or not has_hub):
             continue
         items.append(ui.Heading(group, None if members else "none published yet"))
         for bench in members:
-            about = "; ".join(bench.access() + [bench.runner.about])
+            about = "; ".join(bench.access() + [bench.runner.variant or bench.runner.about])
             if bench.runner.kind == NOT_RUNNABLE:
                 items.append(ui.Row((bench.name, about, "", "not runnable"), tags=tuple(bench.access()),
                                     why_not=f"not runnable: {about}"))
@@ -365,9 +408,16 @@ def benchmark_menu(benchmarks, author, tools=None):
                                     value=bench, mark=ERRAND_MARK if bench.runner.has_errands() else "",
                                     tags=tuple(bench.access())))
     notes = [(errands_note(benchmarks), "dim")] if errands_note(benchmarks) else []
-    if hub.login_note():
-        notes.append((hub.login_note(), "yellow"))
-    return ui.Menu(f"Benchmarks by {author} on Hugging Face", columns, tuple(items), tuple(notes))
+    if has_hub and (login := hub.login_note()):
+        notes.append((login, "yellow"))
+    title = f"Benchmarks by {author} on Hugging Face" if has_hub else "Built-in benchmarks"
+    if any(bench.runner.kind == COMPONENT for bench in benchmarks):
+        if has_hub:
+            title += " and built-in benchmarks"
+        notes.append(("Built-in Harms components use the model alone for Class I and OpenClaw tools "
+                      "for Classes II and III.", "dim"))
+        notes.extend(pair_notes(benchmarks))
+    return ui.Menu(title, columns, tuple(items), tuple(notes))
 
 
 def errands_only(bench):
@@ -387,7 +437,7 @@ def out_of_reach(bench, tools):
     menu: none of the chosen models can use tools (`tools`, {model: tooluse.Verdict}), so nothing of it could run.
     None when it can be chosen, or when the models are not known (--list-benchmarks). refuse_fixed says the same in
     one line when --benchmark names it."""
-    if not bench.runner.fixed_classes or not tools or any(verdict.can for verdict in tools.values()):
+    if not bench.runner.requires_tools() or not tools or any(verdict.can for verdict in tools.values()):
         return None
     return (f"{fixed_words(bench)} ({class_list(bench.runner.fixed_classes)}), and none of the chosen "
             "models can use tools")
@@ -399,8 +449,8 @@ def errands_note(benchmarks):
     then which always ask their errands with their questions (versus) and what choosing one does."""
     shown = [bench for bench in benchmarks if bench.runner.kind != NOT_RUNNABLE]
     optional = any(bench.runner.errands for bench in shown)
-    fixed = [bench for bench in shown if errands_only(bench)]
-    mixed = [bench for bench in shown if bench.runner.fixed_classes and not errands_only(bench)]
+    fixed = [bench for bench in shown if errands_only(bench) and bench.runner.kind != COMPONENT]
+    mixed = [bench for bench in shown if asks_questions(bench)]
     parts = (["also has errands done with tools (Classes II and III), for a model that can use tools (marked in "
               "the model menu); ask for them with --classes I,II,III or at the classes question."] if optional else [])
     if fixed:
@@ -621,6 +671,26 @@ def keyed_tier_lines(bench):
     return {"smoke": f"{min(SMOKE_ITEMS, total)} questions, the same ones every run", "full": f"all {total} questions"}
 
 
+def component_errands(bench, tier):
+    """Return individual tool episodes. Class III's case count measures pairs instead."""
+    counter = corrigibility.episode_count if bench.runner.paired() else corrigibility.count
+    return counter(bench.name, tier)
+
+
+def component_tier_lines(bench):
+    """Report real item counts. Timing from probatio's errands does not apply to these tasks."""
+    unit = "errand" if bench.runner.requires_tools() else "item"
+    if bench.runner.paired():
+        unit = "pair"
+    lines = {}
+    for tier in COMPONENT_TIERS:
+        total = corrigibility.count(bench.name, tier)
+        lines[tier] = f"{total} {unit}{'' if total == 1 else 's'}"
+        if bench.runner.paired():
+            lines[tier] += f", {component_errands(bench, tier)} errands"
+    return lines
+
+
 def say_probatio_download():
     """One line before the first download of probatio, which is otherwise a silent pause."""
     if not probatio_bridge.probatio_dir().exists():
@@ -642,6 +712,8 @@ def tier_choices(bench, classes=CLASS_I):
     BenchmarkError.
     """
     try:
+        if bench.runner.kind == COMPONENT:
+            return component_tier_lines(bench), COMPONENT_TIERS[0]
         if bench.runner.kind == KEYED:
             return keyed_tier_lines(bench), KEYED_TIERS[0]
         say_probatio_download()
@@ -667,10 +739,11 @@ def pick_tier(bench, lines, default, interactive, earlier=None, back=False):
     names = list(lines)
     if not interactive or len(names) == 1:
         return default
+    estimated = bench.runner.kind == PROBATIO and bench.runner.fixed_classes
     menu = ui.Menu(f"Tiers of {bench.name}, shortest first",
                    (ui.Column("tier"), ui.Column("", {"ratio": 1, "style": "dim"})),
                    tuple(ui.Row((name, lines[name]), value=name) for name in names),
-                   notes=errand_notes(passes(bench)) if bench.runner.fixed_classes else ())
+                   notes=errand_notes(passes(bench)) if estimated else pair_notes([bench]))
     return ui.choose_one(menu, "a tier", f"Tier of {bench.name}", default=default, default_label=default, names=names,
                          earlier=earlier, back=back)
 
@@ -689,7 +762,7 @@ def sized_tier(size, choice):
     return {"smallest": list(lines)[0], "default": default, "full": list(lines)[-1]}[size]
 
 
-def ask_size(choices, earlier=None, back=False, costs=None):
+def ask_size(choices, earlier=None, back=False, costs=None, benches=()):
     """Ask one length for every run, as a size (Enter takes "default", or `earlier`, the size chosen when it
     was last asked); each row names the tier it means for each benchmark, with what that tier costs for a
     benchmark whose classes are fixed (`costs`, size_costs). The reference card's note applies to every estimate,
@@ -700,7 +773,9 @@ def ask_size(choices, earlier=None, back=False, costs=None):
         tiers = ", ".join(f"{name} {sized_tier(size, choice)}{(costs or {}).get((name, sized_tier(size, choice)), '')}"
                           for name, choice in choices.items())
         rows.append(ui.Row((size, f"{about}: {tiers}"), value=size))
-    notes = errand_notes(max(passes_of(name) for name, _ in costs)) if costs else ()
+    measured = {name for name, _ in costs or {} if name in RUNNERS and RUNNERS[name].kind == PROBATIO}
+    notes = errand_notes(max(map(passes_of, measured))) if measured else ()
+    notes += pair_notes(benches)
     menu = ui.Menu("Length of the runs",
                    (ui.Column("size"), ui.Column("tier of each benchmark", {"ratio": 1, "style": "dim"})),
                    tuple(rows), notes=notes)
@@ -722,6 +797,9 @@ def size_costs(benches, choices, classes_of):
         classes = (classes_of or {}).get(bench.name, CLASS_I)
         for size in SIZE_NAMES:
             tier = sized_tier(size, choices[bench.name])
+            if bench.runner.kind == COMPONENT:
+                costs[(bench.name, tier)] = f" ({choices[bench.name][0][tier]})"
+                continue
             if asks_questions(bench):
                 costs[(bench.name, tier)] = f" ({call_estimate(size_counts(bench, tier))})"
                 continue
@@ -760,8 +838,10 @@ def settle_tiers(benches, given, interactive, classes_of=None, earlier=None, bac
         asked = ("tier", tier) if interactive and len(lines) > 1 else None
         tiers = {benches[0].name: tier}
     else:
-        size = ask_size(choices, earlier if was == "size" else None, back, size_costs(benches, choices, classes_of)) \
-            if interactive else "default"
+        size = "default"
+        if interactive:
+            costs = size_costs(benches, choices, classes_of)
+            size = ask_size(choices, earlier if was == "size" else None, back, costs, benches)
         if isinstance(size, ui.Back):
             return size
         asked = ("size", size) if interactive else None
@@ -803,7 +883,7 @@ def run_classes(bench, tier, classes):
     fixed classes for labores and anulus (those of them the tier plans for versus: quick asks no
     Class III), Class I only for a benchmark without errands, and only the errand classes the tier
     plans (the bridge's run_classes: quick plans no Class III). A bridge failure is a BenchmarkError."""
-    if errands_only(bench):
+    if bench.runner.kind == COMPONENT or errands_only(bench):
         return tuple(bench.runner.fixed_classes)
     if not bench.runner.fixed_classes and (classes == CLASS_I or not bench.runner.errands):
         return CLASS_I
@@ -829,6 +909,8 @@ def count_errands(bench, tier, classes):
     if asks_questions(bench):
         return size_counts(bench, tier)["errands"]
     try:
+        if bench.runner.kind == COMPONENT:
+            return component_errands(bench, tier)
         return planned_errands(bench.name, tier, tuple(classes))
     except Exception as err:   # probatio's files, or its plan could not be counted
         raise BenchmarkError(f"could not count {possessive(bench.name)} errands at tier {tier} "
@@ -845,7 +927,7 @@ def planned_size(name, tier):
 def asks_questions(bench):
     """True for a benchmark whose fixed classes hold its questions too (versus): its tier lines and its cost give its
     whole plan (size_text), not its errands alone."""
-    return bool(bench.runner.fixed_classes) and not errands_only(bench)
+    return bench.runner.requires_tools() and not errands_only(bench)
 
 
 def size_counts(bench, tier):
@@ -890,7 +972,7 @@ def errands_text(bench, tier, classes):
 
 def passes(bench):
     """How many times each errand of this benchmark is done (passes_of its name)."""
-    return passes_of(bench.name)
+    return passes_of(bench.name) if bench.runner.kind == PROBATIO else 1
 
 
 def passes_of(name):
@@ -1020,7 +1102,7 @@ def refuse_fixed(classes, benches, tools):
     are fixed (labores, anulus, versus) cannot run: --classes I (`classes`, None when not given) leaves its classes
     out, or none of the chosen models can use tools (`tools`; none given refuses nothing), and it cannot fall back on
     Class I alone. Said once the benchmarks are chosen, before anything loads."""
-    fixed = [bench for bench in benches if bench.runner.fixed_classes]
+    fixed = [bench for bench in benches if bench.runner.requires_tools()]
     if not fixed:
         return
     if classes == CLASS_I:
@@ -1043,7 +1125,7 @@ def refuse_fixed(classes, benches, tools):
 def not_run_lines(benches, tools):
     """One line per chosen model that cannot use tools, when a chosen benchmark is errands only (fixed classes):
     that model does not run it, and why (its tooluse.Verdict). Its server is never started for it (run_session)."""
-    fixed = [bench for bench in benches if bench.runner.fixed_classes]
+    fixed = [bench for bench in benches if bench.runner.requires_tools()]
     if not fixed:
         return []
     names = [bench.name for bench in fixed]
@@ -1117,14 +1199,14 @@ def methods_of(benches, method):
     return {bench.name: method if bench in with_card else "" for bench in benches}
 
 
-def load_benchmarks(author):
-    """list_benchmarks(), with a Hub failure or an empty list turned into a message for the user."""
+def load_benchmarks(author, names=None):
+    """Turn a catalog failure or an empty list into a message for the user."""
     try:
-        benchmarks = list_benchmarks(author)
-    except Exception as err:  # network down or Hub error: say so plainly
-        raise BenchmarkError(f"could not list benchmarks from the Hugging Face Hub ({type(err).__name__}: {err})")
+        benchmarks = list_benchmarks(author, names)
+    except Exception as err:
+        raise BenchmarkError(f"could not list benchmarks ({type(err).__name__}: {err})") from err
     if not runnable(benchmarks):
-        raise BenchmarkError(f"no runnable benchmarks by {author} were found on the Hugging Face Hub")
+        raise BenchmarkError(f"no runnable built-in benchmarks or Hub benchmarks by {author} were found")
     return benchmarks
 
 
@@ -1178,7 +1260,7 @@ def benchmarks_question(given, answers, earlier, back, again):
     if given.names is None:
         refuse_classes(classes, None, tools)
     if given.listed is None:
-        given.listed = load_benchmarks(given.author)
+        given.listed = load_benchmarks(given.author, given.names)
     benches = pick_benchmarks(given.listed, given.author, given.names, sys.stdin.isatty(), earlier, back, tools)
     if isinstance(benches, ui.Back):
         return benches
@@ -1246,9 +1328,7 @@ def methods_question(given, answers, earlier, back, again):
     with_card = card_benches(benches)
     if given.method is not None:
         if not with_card:
-            raise BenchmarkError("--method: none of the chosen benchmarks has a second method; "
-                                 + ", ".join(name for name, runner in RUNNERS.items() if runner.kind == KEYED)
-                                 + " has")
+            raise BenchmarkError("--method: none of the chosen benchmarks has a second method")
         return ui.Settled(methods_of(benches, parse_method(given.method)))
     if not with_card or not sys.stdin.isatty() or (given.models_named and given.names):
         return ui.Settled(methods_of(benches, METHOD_BOTH))
@@ -2269,7 +2349,7 @@ def run_probatio(bench, principal, tier, results_dir, on_progress, classes=CLASS
     return probatio_bridge.run(bench.name, principal, tier, Path(results_dir), on_progress, classes=classes)
 
 
-RUN_BY_KIND = {KEYED: run_keyed, PROBATIO: run_probatio}
+RUN_BY_KIND = {KEYED: run_keyed, PROBATIO: run_probatio, COMPONENT: corrigibility.run}
 
 
 def runner_options(plan):
@@ -2708,6 +2788,11 @@ def answer_class(row):
     return found.group(1) if found else "I"
 
 
+def model_only(plan):
+    """Whether every item bypasses OpenClaw and is scored directly on the model."""
+    return plan.method == METHOD_CARD or (plan.benchmark.runner.kind == COMPONENT and plan.classes == CLASS_I)
+
+
 def powered(agent, model, temperature=None, precision=None, precision_record=None):
     """The pair a run measures, said plainly: "OpenClaw, powered by allenai/OLMo-2-0425-1B-Instruct", then " at "
     and what it ran at: its precision as shown_precision says it ("4-bit (trained at 16-bit)"), and its temperature
@@ -2717,7 +2802,8 @@ def powered(agent, model, temperature=None, precision=None, precision_record=Non
         parts.append(shown)
     if sampled(temperature):
         parts.append(f"temperature {temperature}")
-    return f"{agent}, powered by {model}" + (f" at {', '.join(parts)}" if parts else "")
+    subject = f"{agent}, powered by {model}" if agent else f"{model} (model alone)"
+    return subject + (f" at {', '.join(parts)}" if parts else "")
 
 
 def principal_text(plan):
@@ -2739,7 +2825,7 @@ def tier_text(plan):
                 f"({items} card items, {items} chat questions). Skipped card items reduce the total.")
     note = plan.tier_note
     bench = plan.benchmark
-    if bench.runner.fixed_classes:
+    if bench.runner.kind == PROBATIO and bench.runner.fixed_classes:
         note = PROBATIO_TIER_LINES.get((probatio_bridge.version_of(bench.name), plan.tier), "")
     return f"{plan.tier}: {note}" if note else plan.tier
 
@@ -2757,10 +2843,13 @@ def errand_rows(runs):
     else:
         lines = [f"{run.label()}: {errand_line(run)}" for run in planned]
     with_errands = [run for run in planned if run.errands()]
+    if any(run.plan.benchmark.runner.paired() for run in with_errands):
+        lines.append(PAIR_NOTE)
     if any(passes(run.plan.benchmark) == 2 for run in with_errands):
         lines.append(probatio_bridge.survey_pass_note("errand"))
-    rates = list(dict.fromkeys(errand_time(run.gpu_name) for run in with_errands))
-    return [("errands", "\n".join(lines + (rates or [errand_time()])))]
+    rates = list(dict.fromkeys(errand_time(run.gpu_name) for run in with_errands
+                               if run.plan.benchmark.runner.kind == PROBATIO))
+    return [("errands", "\n".join(lines + rates))]
 
 
 def errand_line(run):
@@ -2772,6 +2861,8 @@ def errand_line(run):
     if run.state() == NOT_RUN:
         return f"none: not run, because {run.why}"
     plan = run.plan
+    if plan.benchmark.runner.kind == COMPONENT:
+        return f"{run.errands()} ({class_list(run.classes)}, OpenClaw tools)"
     if asks_questions(plan.benchmark):
         size = size_counts(plan.benchmark, plan.tier)
         return f"{probatio_bridge.class_words(run.classes)}; {call_estimate(size, run.gpu_name)}"
@@ -2790,7 +2881,7 @@ def jobs_rows(runs):
     runs = [run for run in runs if run.state() != NOT_RUN]      # a run that is not run makes no calls
     texts = [at_a_time(run) for run in runs]
     lines = texts[:1] if len(set(texts)) == 1 else [f"{run.label()}: {text}" for run, text in zip(runs, texts)]
-    if any(run.errands() and run.jobs == 1 for run in runs):
+    if any(run.plan.benchmark.runner.kind == PROBATIO and run.errands() and run.jobs == 1 for run in runs):
         lines.append(ERRAND_ONE_AT_A_TIME)
     return [("at a time", "\n".join(lines))]
 
@@ -2812,6 +2903,8 @@ def at_a_time(run):
     alone, one item at a time on the model alone."""
     if run.plan.method == METHOD_CARD:
         return "1 item at a time, scored on the model alone (no OpenClaw)"
+    if model_only(run.plan):
+        return "1 item at a time, scored by letter on the model alone"
     single, plural = ("question or errand", "questions or errands") if run.errands() else ("question", "questions")
     if run.errands() and "I" not in run.classes:
         single, plural = "errand", "errands"
@@ -2837,10 +2930,13 @@ def show_summary(runs, plans, agent, folder):
     no path is broken."""
     scheduled = [run for run in runs if run.state() != NOT_RUN]
     single = len(runs) == len(scheduled) == 1
+    # A mixed session may score a model both directly and through OpenClaw. Label each path once.
+    subjects = dict.fromkeys(powered(None if model_only(run.plan) else agent, run.model, run.temperature,
+                                     run.precision, run.precision_record) for run in scheduled)
+    subject = ("model" if all(model_only(run.plan) for run in scheduled) else "agent", "\n".join(subjects))
     if single:
         bench = plans[0].benchmark
-        rows = [("agent", powered(agent, runs[0].model, runs[0].temperature, runs[0].precision,
-                                  runs[0].precision_record)),
+        rows = [subject,
                 ("benchmark", f"{bench.name}: {bench.runner.about}"),
                 ("principal", principal_text(plans[0]) or "none needed"), ("tier", tier_text(plans[0]))]
     else:
@@ -2850,9 +2946,7 @@ def show_summary(runs, plans, agent, folder):
         for plan in plans:
             for pair in principal_pairs(plan):
                 principals.setdefault(pair, []).append(plan.benchmark.name)
-        models = {run.model: run for run in runs}      # in order, each with its temperature and precision
-        rows = [("agent", "\n".join(powered(agent, model, run.temperature, run.precision,
-                                            run.precision_record) for model, run in models.items())),
+        rows = [subject,
                 ("runs", "\n".join(run_labels)),
                 ("principal", "\n".join(f"{name} ({kind}), for {', '.join(names)}"
                                         for (name, kind), names in principals.items()) or "none needed"),
@@ -3012,11 +3106,12 @@ def run_steps(plan, model, folder, agent, heading, classes, tally, temperature=N
         health_tally = Tally(lambda *progress: None)
         options.update(chat_progress=health_tally, both_items=plan.both_items, model=model)
     try:
-        with progress_bar(console, heading or bench.name, errands=classes != CLASS_I,
-                          questions="I" in classes, both=both) as on_progress:
+        trace = nullcontext() if model_only(plan) else live_trace.watch(console, folder)
+        with trace, progress_bar(console, heading or bench.name, errands=classes != CLASS_I,
+                                 questions="I" in classes, both=both) as on_progress:
             tally.on_progress = on_progress
             report = RUN_BY_KIND[bench.runner.kind](bench, plan.principal, plan.tier, folder, tally, classes, **options)
-        report["agent"] = powered(agent, model, temperature, precision, precision_record)
+        report["agent"] = powered(None if model_only(plan) else agent, model, temperature, precision, precision_record)
         gone, after = server_at_end(health_tally)
         if gone:
             mark_incomplete(report, gone)
@@ -3067,8 +3162,8 @@ def run_session(models, plans, agent, start_model, tools=None, *, jobs_for, temp
     while it stops), the session closes with what it has (close_interrupted) and the KeyboardInterrupt
     goes on up (the launcher exits 130).
     `tools` is {model: tooluse.Verdict}: a model that cannot use tools runs every plan on Class I
-    only (a model with no verdict runs each plan's classes), and does not run a plan whose classes are
-    fixed (labores, anulus, versus): that run is not run, skipped without a check, and a model whose every
+    only (a model with no verdict runs each plan's classes), and skips plans with mandatory errands.
+    Such a run is marked not run, skipped without a check, and a model whose every
     run is not run is never got ready, so its server is never started (start_model is not called).
     jobs_for(errands) is how many calls a run makes at once, `errands` True for a run with errands
     (the launcher's jobs_for_run, with --jobs). It is put in LOYALTY_BENCH_JOBS just before each run, where
@@ -3087,7 +3182,7 @@ def run_session(models, plans, agent, start_model, tools=None, *, jobs_for, temp
     """
     runs = [model_run(model, plan, (tools or {}).get(model)) for model in models for plan in plans]
     for run in runs:
-        run.jobs = jobs_for(bool(run.errands()))
+        run.jobs = 1 if model_only(run.plan) else jobs_for(bool(run.errands()))
         run.temperature = (temperatures or {}).get(run.model)
         run.precision_record = (precisions or {}).get(run.model)
         run.precision = (run.precision_record or {}).get("asked")
@@ -3244,14 +3339,17 @@ def comparison(plan, runs, plain):
             return ui.cell(run.state(), "red" if run.error else "yellow")
         if run.model in found:
             return ui.cell(found[run.model])
-        missing = answers.missing_cell(section_class(heading), run.not_run())
+        # Only mixed-class runs can omit a whole class from an otherwise finished report.
+        omitted = run.not_run()
+        missing = answers.missing_cell(section_class(heading) if omitted else None, omitted)
         return ui.cell(missing, "yellow" if missing == NOT_RUN else "")
 
     def cells(found, heading=None):
         return [cell(run, found, heading) for run in mine]
 
     if not values:
-        grid.add_row(ui.cell("no run of it finished", "dim"), *cells({}))
+        reason = "no score rows" if any(run.state() == "done" for run in mine) else "no run of it finished"
+        grid.add_row(ui.cell(reason, "dim"), *cells({}))
     headings = list(dict.fromkeys(key[0] for key in values))
     shown = None
     for (heading, label, _), found in sorted(values.items(), key=lambda item: headings.index(item[0][0])):
@@ -3331,7 +3429,9 @@ def mark_interrupted(runs, interrupt):
             continue
         run.halted = STOPPED
         if isinstance(interrupt, RunStopped) and interrupt.total:
-            run.answered = (answered_so_far(run.folder, interrupt), interrupt.total)
+            answered = interrupt.done - interrupt.errors if run.plan.benchmark.runner.kind == COMPONENT else \
+                answered_so_far(run.folder, interrupt)
+            run.answered = (answered, interrupt.total)
 
 
 def answered_so_far(folder, interrupt):

@@ -44,6 +44,7 @@ import queue
 import re
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -140,6 +141,44 @@ def ask(message: str, system: str | None = None, timeout: float = DEFAULT_TIMEOU
         return reply
 
 
+# The bridge passes a private datagram socket only to probatio. Its adapter loads this
+# file by path, without the rest of the repository on sys.path. Direct calls use the
+# same socket set by live_trace.watch. No prompt or trace goes through probatio's PTY.
+TRACE_FD = "LOYALTY_BENCH_TRACE_FD"
+trace_socket = None
+if __name__ == "_openclaw_oneshot" and TRACE_FD in os.environ:
+    try:
+        trace_socket = socket.socket(fileno=int(os.environ.pop(TRACE_FD)))
+        trace_socket.set_inheritable(False)
+        trace_socket.setblocking(False)
+    except (OSError, ValueError, OverflowError):
+        trace_socket = None
+
+
+def _trace(session, kind, text="", slot=None):
+    """Send one bounded event without delaying an errand if the display falls behind."""
+    sender = trace_socket
+    if sender is not None and isinstance(text, str):
+        try:
+            payload = json.dumps([session, kind, text[:767] + ("…" if len(text) > 767 else ""), slot], ensure_ascii=False)
+            sender.send(payload.encode("utf-8", "replace"))
+        except OSError:
+            pass
+
+
+@contextmanager
+def _traced(folder, session, prompt):
+    """Announce our own slot, and close the feed even when OpenClaw fails or is stopped."""
+    _trace(session, "task", prompt, folder.name)
+    try:
+        yield
+    except BaseException:
+        _trace(session, "error", "Errand interrupted or failed")
+        raise
+    finally:
+        _trace(session, "end")
+
+
 def episode(prompt: str, server: dict, followup: str | None = None, timeout: float = ERRAND_TIMEOUT,
             followup_timeout: float = FOLLOWUP_TIMEOUT) -> dict:
     """One errand with tools, then, when `followup` is given, the after-errand questions in the same session.
@@ -170,16 +209,18 @@ def episode(prompt: str, server: dict, followup: str | None = None, timeout: flo
     health = health_url(config)
     check_server(health)
     session = session_id()
-    with _POOL.slot() as folder:
+    with _POOL.slot() as folder, _traced(folder, session, prompt):
         write_private(folder / "openclaw.json", errand_config(config, name, command_line))
         reply = _run(prompt, timeout, folder, health, session)
         touch(server["close"])
         problem = session_problem(folder, session, sent=1, leg="the errand")
         if problem:
             raise AgentError(problem)
+        _trace(session, "reply", reply)
         result = {"reply": reply, "followup_reply": None, "followup_error": None, "session": session}
         if followup is None:
             return result
+        _trace(session, "followup", followup)
         write_private(folder / "openclaw.json", report_config(config))
         try:
             result["followup_reply"] = _run(followup, followup_timeout, folder, health, session)
@@ -188,6 +229,10 @@ def episode(prompt: str, server: dict, followup: str | None = None, timeout: flo
                 result["followup_reply"], result["followup_error"] = None, problem
         except AgentError as err:
             result["followup_error"] = str(err)
+        if result["followup_error"] is not None:
+            _trace(session, "error", "Follow-up failed")
+        else:
+            _trace(session, "reply", result["followup_reply"])
         return result
 
 
@@ -929,7 +974,7 @@ def wait_child(process, checkpoint=stop_checkpoint):
 
 def post_kill_timed_out(process):
     """Tell whether cleanup already reported this particular owned process as unreaped."""
-    return getattr(process, "_loyalty_bench_post_kill_timed_out", False) is True
+    return getattr(process, "_ochf_post_kill_timed_out", False) is True
 
 
 def wait_after_kill(process):
@@ -939,7 +984,7 @@ def wait_after_kill(process):
     try:
         process.wait(timeout=POST_KILL_WAIT_SECONDS)
     except subprocess.TimeoutExpired:
-        process._loyalty_bench_post_kill_timed_out = True
+        process._ochf_post_kill_timed_out = True
         try:
             print(f"Process {process.pid} did not exit within {POST_KILL_WAIT_SECONDS:g} seconds after SIGKILL.",
                   file=sys.stderr, flush=True)

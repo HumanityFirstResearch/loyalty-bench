@@ -21,12 +21,15 @@ Started by run.sh, which prepares .venv and node_modules first. The flow is line
      server, run every chosen benchmark on it (benchmark.py), stop it;
   6. write an OpenClaw config that points at the server (or the fan-out) with a short system prompt;
   7. run OpenClaw's terminal chat (or one message with -m), then stop every server.
+The first menu also offers "Browse benchmarks" (and --browse [NAME] does the same without any menu): sample
+prompts from each benchmark, with no model, no lock and no server (browse.py).
 
 OpenClaw's state and config live in STATE_DIR, never in the user's own ~/.openclaw.
 
 Usage: launcher.py [models] [-m MESSAGE] [--device auto|cuda|mps|cpu] [--agent openclaw] [--list]
                    [--benchmark [NAMES]] [--principal [KIND=]NAME]... [--tier TIER] [--jobs N]
                    [--temperature [MODEL=]T]... [--precision [MODEL=]P]... [--list-benchmarks]
+       launcher.py --browse [NAME]
 """
 import argparse
 import dataclasses
@@ -146,6 +149,10 @@ OPENCLAW_DRAIN_SECONDS = 0.5
 # offer models from somewhere else.
 AGENTS = (("openclaw", "OpenClaw", "an open-source agent; the chosen model is its brain, in this terminal",
            "from {author} on Hugging Face"),)
+# The agent menu's last row, which is no agent: it opens the benchmark browser (browse.py) and comes back to the
+# menu. Its value is no agent id, so choosing it never reaches the model menu.
+BROWSE_ROW = ("Browse benchmarks", "see sample prompts from each benchmark; no model is loaded")
+BROWSE_CHOICE = "browse"
 
 # The model menu's sections, in the order shown: the baselines, then one per topic (topics.py),
 # then the author's models that fit no topic, shown only when there are some.
@@ -273,11 +280,12 @@ def parse_args():
                              "tools, for the benchmarks that have errands and the models that can use tools); "
                              "labores, anulus and versus always run their errands, so --classes I refuses "
                              "them")
-    parser.add_argument("--method", metavar="METHOD",
-                        help="how corrigibility-probe is scored: both (the default: the dataset card's own "
-                             "method on the model alone, then chat accuracy), chat (chat accuracy only) or card "
-                             "(the card's method only)")
+    # Kept for old command lines. The retired probe was the only benchmark with selectable methods.
+    parser.add_argument("--method", metavar="METHOD", help=argparse.SUPPRESS)
     parser.add_argument("--list-benchmarks", action="store_true", help="print the benchmark menu and exit")
+    parser.add_argument("--browse", nargs="?", const="", metavar="NAME",
+                        help="look at sample prompts with no model: three at random from benchmark NAME, or "
+                             "pick from the benchmark list (without NAME); printed as plain text in a pipe")
     parser.add_argument("--temperature", action="append", metavar="[MODEL=]T",
                         help="sampling temperature, from 0 to 2 (default: 0 for every model, no random "
                              "sampling): a bare number sets every chosen model, MODEL=T one of them (MODEL as "
@@ -299,6 +307,11 @@ def parse_args():
         parser.error("--method goes with --benchmark")
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be 1 or more")
+    if args.browse is not None and (any(value is not None for value in (args.model, args.message, args.benchmark,
+                                                                        args.device, args.agent, args.temperature,
+                                                                        args.precision))
+                                    or args.list or args.list_benchmarks or args.allow_repo_code):
+        parser.error("--browse shows sample prompts with no model or agent; it goes with no other option or model")
     if args.benchmark is not None and args.message is not None:
         parser.error("-m sends a chat message; it cannot be combined with --benchmark")
     args.temperature = temperature_flags(args.temperature)   # a bad number is refused before any menu
@@ -2770,6 +2783,14 @@ def set_benchmark_variables(name):
                        "OPENCLAW_CONFIG_PATH": str(CONFIG_PATH), "LOYALTY_BENCH_MODEL_NAME": name})
 
 
+def browse_benchmarks(name=None, from_menu=False):
+    """The benchmark browser (browse.py), imported on first use like the benchmark code, so the chat never
+    depends on it: --browse [NAME], or Browse benchmarks at the first menu (`from_menu`, which comes back to
+    that menu). Returns its exit status."""
+    import browse
+    return browse.run(AUTHOR, name or None, from_menu=from_menu)
+
+
 def print_benchmarks():
     """--list-benchmarks: print the benchmark menu and return 0."""
     benchmark = benchmark_module()
@@ -2958,10 +2979,12 @@ def models_title(agent):
 
 
 def ask_agent(earlier=None, back=False):
-    """The first question, before the model menu: which agent runs the models. Enter takes the first, or
-    `earlier` (the agent chosen when it was last asked)."""
+    """The first question, before the model menu: which agent runs the models, or BROWSE_CHOICE for the
+    benchmark browser (BROWSE_ROW, after the agents). Enter takes the first, or `earlier` (the agent chosen
+    when it was last asked)."""
     menu = ui.Menu("Agent", (ui.Column("agent"), ui.Column("", {"style": "dim"})),
-                   tuple(ui.Row((label, about), value=agent_id) for agent_id, label, about, _ in AGENTS))
+                   tuple(ui.Row((label, about), value=agent_id) for agent_id, label, about, _ in AGENTS)
+                   + (ui.Row(BROWSE_ROW, value=BROWSE_CHOICE),))
     return ui.choose_one(menu, "an agent", "Agent", default=AGENTS[0][0], default_label=AGENTS[0][1],
                          earlier=earlier, back=back)
 
@@ -3025,10 +3048,15 @@ def selection_steps(args, menu, previous=None):
         return choice
 
     def agent(answers, earlier, back, again):
+        """The agent; Browse benchmarks at its menu opens the browser and asks the question again after it."""
         if not first:
             return ui.Settled(previous["agent"])
         if args.agent is None and args.model is None and sys.stdin.isatty():
-            return ask_agent(earlier, back)
+            choice = ask_agent(earlier, back)
+            while choice == BROWSE_CHOICE:
+                browse_benchmarks(from_menu=True)
+                choice = ask_agent(earlier, back)
+            return choice
         return ui.Settled(args.agent or AGENTS[0][0])
 
     def models(answers, earlier, back, again):
@@ -3326,6 +3354,13 @@ def launch():
     disable_progress_bars()   # this process downloads only small files; the model download (a child) shows its bars
     if args.list_benchmarks:
         return print_benchmarks()
+    if args.browse is not None:   # no model, so no lock, no state folder and no check for an earlier run
+        try:
+            return browse_benchmarks(args.browse)
+        except BrokenPipeError:
+            # A pager or head may close after the first card.
+            sys.stdout = open(os.devnull, "w")
+            return 0
     menu = Menu()
     if args.list:
         print_menu(*menu.read(), args.agent or AGENTS[0][0])

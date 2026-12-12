@@ -783,6 +783,7 @@ def probatio_env():
     hub.INCLUDE_PRIVATE says, as the documentation promises; a "0" the user set is overridden for the same
     reason."""
     env = {name: value for name, value in os.environ.items() if name not in oneshot.HUB_TOKEN_VARIABLES}
+    env.pop(oneshot.TRACE_FD, None)
     env.update({REPO_VARIABLE: str(REPO_DIR), "PYTHONDONTWRITEBYTECODE": "1", "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1"})
     return env
 
@@ -828,9 +829,15 @@ def run_on_terminal(command, folder, transcript, on_progress, stop_at_once=False
             # when one of them fails, before probatio is started, both ends of the terminal are closed on the way out.
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", *TERMINAL_SIZE, 0, 0))
             follower, environment = ProgressFollower(on_progress, errand_count), probatio_env()
+            # Only the actual run needs the display relay. Keep the PTY and transcript unchanged.
+            relay = oneshot.trace_socket
+            pass_fds = ()
+            if relay is not None:
+                pass_fds = (relay.fileno(),)
+                environment[oneshot.TRACE_FD] = str(pass_fds[0])
             with oneshot.uninterrupted():   # a stop that comes while it starts waits until `child` holds it
                 child = subprocess.Popen(command, cwd=folder, env=environment, stdin=subprocess.DEVNULL,
-                                         stdout=slave, stderr=slave, process_group=0)
+                                         stdout=slave, stderr=slave, process_group=0, pass_fds=pass_fds)
         finally:
             os.close(slave)                 # probatio has its own copy once started; this end is not needed here
         with open(transcript, "w", encoding="utf-8", buffering=1) as log:   # line by line, so a crash keeps it

@@ -29,8 +29,6 @@ import os
 import platform
 import subprocess
 
-import oneshot
-
 # ---------------------------------------------------------------- the rule's constants, in one place
 
 # GPU_MARGIN_GB: the room an idle card must keep beyond a model's estimate (launcher.needs_gb). It is for what a
@@ -59,6 +57,8 @@ CPU_LAST_RESORT = "the CPU, which is slow"
 def _nvidia_smi(query):
     """The rows nvidia-smi gives for one --query-... option, as lists of stripped fields; None when
     nvidia-smi is missing, fails, or takes too long."""
+    # The help screen needs only DEVICES and also runs on Python 3.9.
+    import oneshot
     try:
         answer = oneshot.run_captured([NVIDIA_SMI, query, "--format=csv,noheader,nounits"],
                                      text=True, errors="replace", timeout=NVIDIA_SMI_TIMEOUT)   # bad bytes never raise

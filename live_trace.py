@@ -47,8 +47,18 @@ def preview(text, limit=180):
 @cache
 def _decoder():
     """OpenClaw 2026.12.2 can store larger events as zstd. Python 3.12 has no stdlib codec."""
-    library = "libzstd.dylib" if sys.platform == "darwin" else "libzstd.so.1"
-    decode = ctypes.CDLL(library).ZSTD_decompress
+    if sys.platform == "darwin":
+        # Framework Python may not search Homebrew's Apple Silicon or Intel prefix.
+        try:
+            library = ctypes.CDLL("libzstd.dylib")
+        except OSError:
+            try:
+                library = ctypes.CDLL("/opt/homebrew/lib/libzstd.dylib")
+            except OSError:
+                library = ctypes.CDLL("/usr/local/lib/libzstd.dylib")
+    else:
+        library = ctypes.CDLL("libzstd.so.1")
+    decode = library.ZSTD_decompress
     decode.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t]
     decode.restype = ctypes.c_size_t
     return decode

@@ -56,22 +56,9 @@ from pathlib import Path
 from select import select as readable   # launcher.select is the menus' own
 from typing import Callable, NamedTuple
 
-from huggingface_hub import hf_hub_download, snapshot_download, try_to_load_from_cache
-from huggingface_hub.errors import RepositoryNotFoundError
-from huggingface_hub.utils import HFValidationError, disable_progress_bars, enable_progress_bars, validate_repo_id
-
+# These two local modules and the option descriptions use only the standard library.
 import devices
-import hub
-import oneshot
-import precision
-import tooluse
 import topics
-import ui
-
-# The Hub answers requests without a token with a warning header ("You are sending unauthenticated
-# requests ..."), which huggingface_hub prints through this logger. Public models need no login, and
-# a missing one is said once in the menu (hub.login_note), so the warning is noise. Set at import, so the download child process (which imports this file) is quiet too.
-logging.getLogger("huggingface_hub.utils._http").setLevel(logging.ERROR)
 
 # ---------------------------------------------------------------- settings, each named once
 
@@ -250,10 +237,12 @@ def model_not_found(model):
     die(f"{model} was not found on the Hugging Face Hub (or it is private)")
 
 
-def parse_args():
-    """Read the command line."""
+def argument_parser():
+    """Share one set of option descriptions with the dependency-free help path."""
     parser = argparse.ArgumentParser(
-        prog="run.sh", description=f"loyalty-bench runs Hugging Face models by {AUTHOR} as local OpenClaw agents.")
+        prog="run.sh",
+        epilog="Use ./run.sh --cloud lambda|runpod or ./run.sh --cloud --help.",
+        description=f"loyalty-bench runs Hugging Face models by {AUTHOR} as local OpenClaw agents.")
     parser.add_argument("model", nargs="?",
                         help="menu number, Hugging Face repo id or local model folder, or several separated "
                              "by commas, such as 2,6 (default: show the menu)")
@@ -299,6 +288,33 @@ def parse_args():
                         help="let this run's model servers run Python code from a model's repository, for a "
                              "model whose architecture is not part of transformers (without it: a terminal "
                              "asks for each such model, default no)")
+    return parser
+
+
+# Give help before importing the Hub or the terminal UI, even on a fresh clone.
+if __name__ == "__main__" and sys.argv[1:] in (["--help"], ["-h"]):
+    argument_parser().print_help()
+    sys.exit(0)
+
+
+from huggingface_hub import hf_hub_download, snapshot_download, try_to_load_from_cache
+from huggingface_hub.errors import RepositoryNotFoundError
+from huggingface_hub.utils import HFValidationError, disable_progress_bars, enable_progress_bars, validate_repo_id
+
+import hub
+import oneshot
+import precision
+import tooluse
+import ui
+
+# The Hub answers requests without a token with a warning header ("You are sending unauthenticated
+# requests ..."), which huggingface_hub prints through this logger. Public models need no login, and
+# a missing one is said once in the menu (hub.login_note), so the warning is noise. Set at import, so the download child process (which imports this file) is quiet too.
+logging.getLogger("huggingface_hub.utils._http").setLevel(logging.ERROR)
+
+def parse_args():
+    """Read and validate the command line."""
+    parser = argument_parser()
     args = parser.parse_args()
     if args.benchmark is None and any(value is not None for value in (args.principal, args.tier, args.jobs,
                                                                          args.classes)):

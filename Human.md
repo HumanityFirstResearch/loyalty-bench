@@ -7,21 +7,25 @@ A guide for a person reading this code for the first time.
 `./run.sh` lets you preview benchmarks, chat with local models through OpenClaw and compare
 scores across models. Browse before picking a model with `./run.sh --browse`. For chat or a
 benchmark run, the launcher lists models and baselines from Hugging Face, estimates their
-hardware needs and serves the ones you select locally. Several models can share one chat.
+hardware needs and serves the ones you select on the chosen host. Several models can share one chat.
 Benchmark sessions run one model at a time and write score reports and answers files. Loyalty
 benchmarks use probatio. Built-in corrigibility tasks measure either the model's preference
 between two actions or the action an OpenClaw agent actually takes.
-Everything runs locally; the network traffic is to the Hugging Face Hub, to GitHub once for
+By default the launcher runs locally. It connects to the Hugging Face Hub, to GitHub once for
 probatio (the loyalty benchmarks' harness), and, during an install (the first run, and again after
 `requirements.txt` or `package-lock.json` changes), to npm, PyPI and, when uv must fetch Python
 3.12, uv's Python download.
 
 ## Where execution starts
 
-`run.sh` is the entry point. With `--browse` as the first argument it takes a short path
-before the Node.js check. It reuses `.venv` or creates it with uv or Python 3.11 or newer,
-installs only `rich` and `huggingface_hub` as needed, then runs `launcher.py`. This path
-leaves the full install marker alone so a later model session still installs its dependencies.
+`run.sh` dispatches `--cloud` before any local setup. `cloud.py` opens the SSH connection,
+uploads the runtime files over SSH and starts `cloud_setup.sh` on the remote host. That script
+prepares the remote tools and invokes the same `run.sh` with the remaining arguments. Model
+placement, OpenClaw, benchmark scoring, the session lock and results all belong to the remote
+host. The laptop supplies the terminal.
+
+On the selected host, `--help` uses only Python's standard library. `--browse`, `--list` and
+`--list-benchmarks` use the small Python environment. They leave the full install marker alone.
 
 Other launches check Node.js, build the full Python environment and install OpenClaw into
 `node_modules` before starting `launcher.py`. Its first menu also offers the browser.
@@ -50,7 +54,9 @@ flowchart TD
     Q{the session has ended; the models are stopped:<br/>Chat, Run benchmarks, Choose other models or Quit}
     C[pick again from the menu read at the start,<br/>then the Settings screen, every model at 0 again]
     X[exit with the last session's status]
-    A -->|browse flag first| H --> V
+    A -->|cloud| SSH[cloud.py transfers runtime files and starts cloud_setup.sh] -->|remote run.sh| A
+    A -->|browse| H --> V
+    A -->|list| H --> L
     A -->|full launch| F --> L
     L -->|browse| V
     V -.->|back if opened from the first menu| L
@@ -80,7 +86,7 @@ with status 130.
 
 | file | job |
 | --- | --- |
-| `run.sh` | Bash 3.2 bootstrap. The browser shortcut skips the Node check and the full install. |
+| `run.sh` | Bash 3.2 bootstrap. Help, browse and list skip the Node check and full install. |
 | `launcher.py` | The agent question, the model menu (baselines, then the author's models by topic) with hardware estimates, picking one or several, each model's temperature and precision (the settings step: `--temperature` and `--precision`, parsed and matched by one home, `model_flags` and `values_for`, else the Settings screen after the models (`ask_settings`, its columns in `SETTINGS`), else 0 and each precision's start; section 2c decides the precision: `precision_start`, `PrecisionRows`, `how_trained`, `loading_plan`), every question before a session as a step of one selection (`selection_steps`, run by `ui.run_steps`, so each can be gone back to), the borrowed chat template, each model's tool-use verdict (the menu's "tool use" mark), the chat or benchmark question, downloads, placement, server and fan-out start and stop, the record of its children and the check of an earlier run's record at start, OpenClaw config, chat, and its side of a benchmark session (`run_benchmarks`: each model's download, server start, the server check before each run, and stop), and the question after a session (`next_session`: the mode question again for the same models). Linear, settings at the top. |
 | `browse.py` | Samples prompt cards from the catalog for interactive use and command line previews. |
 | `benchmark.py` | Combines Hub datasets with built-in benchmarks, asks for principals, classes and tiers, checks model support and runs each plan. Owns the progress bar, reports and comparisons. |

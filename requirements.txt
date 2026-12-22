@@ -2,8 +2,8 @@
 # The lower bounds are the versions this repository was tested with.
 # transformers needs to be this recent to know every architecture in the menu. It is pinned, not a lower
 # bound: 5.26.0, the newest on 2026-12-06, makes IFM/K2-Horizon-3.7B's own code write nonsense after a
-# token or two (4 of 4 prompts), and 5.23.0 is the version every test of this repository ran on. 5.24 and
-# 5.25 were not tried.
+# token or two (4 of 4 prompts), 5.25.0 does the same (4 of 4, tried 2026-12-22), and 5.23.0 is the version
+# every test of this repository ran on. 5.24 was not tried.
 torch>=2.12
 transformers==5.23.0
 # server.py imports get_pattern_key from peft.utils.other, which PEFT does not export. A release that moves

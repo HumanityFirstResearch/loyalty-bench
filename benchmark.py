@@ -482,7 +482,8 @@ def find_benchmark(benchmarks, wanted):
     """The runnable benchmark one command-line item names by its name or its repo id."""
     match = next((b for b in benchmarks if wanted in (b.name, b.repo_id)), None)
     if match is None:
-        raise BenchmarkError(f"there is no benchmark named '{wanted}'; ./run.sh --list-benchmarks shows them")
+        raise BenchmarkError(f"there is no benchmark named '{wanted}'; ./run.sh --list-benchmarks shows them"
+                             + ui.did_you_mean(wanted, [b.name for b in benchmarks]))
     if match.runner.kind == NOT_RUNNABLE:
         raise BenchmarkError(f"{match.name} cannot run with these agents yet: {match.runner.about}")
     return match

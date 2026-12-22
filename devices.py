@@ -132,6 +132,14 @@ def gpus():
     return cards
 
 
+def ram_gb():
+    """This machine's RAM in GB, or None when the system does not say."""
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
+    except (AttributeError, ValueError, OSError):
+        return None
+
+
 # ---------------------------------------------------------------- where each model goes
 
 class NoCudaRoom(ValueError):

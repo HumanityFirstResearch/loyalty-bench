@@ -45,6 +45,7 @@ every text it draws for the same reason.
 
 The chat path imports this module, so it depends on rich alone, never on the benchmark code.
 """
+import difflib
 import os
 import re
 import select
@@ -212,6 +213,14 @@ def span(token, count, what="number"):
     if low > high:
         raise ValueError(f"{token.strip()} runs backwards; write {high}-{low}")
     return list(range(low, high + 1))
+
+
+def did_you_mean(wanted, names):
+    """"; did you mean X or Y?" with the names close to a mistyped one, for the end of its error, or "" when none is
+    close. Letter case is ignored."""
+    by_lower = {name.lower(): name for name in names}
+    close = [by_lower[name] for name in difflib.get_close_matches(wanted.lower(), by_lower, n=3, cutoff=0.7)]
+    return f"; did you mean {' or '.join(close)}?" if close else ""
 
 
 def numbers(text, count, what="number"):

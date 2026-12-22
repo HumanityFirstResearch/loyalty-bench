@@ -59,6 +59,7 @@ from typing import Callable, NamedTuple
 # These two local modules and the option descriptions use only the standard library.
 import devices
 import topics
+from devices import ram_gb
 
 # ---------------------------------------------------------------- settings, each named once
 
@@ -234,7 +235,7 @@ def die(message):
 
 def model_not_found(model):
     """Refuse a model name the Hub could not identify, with the launcher's usual exit status."""
-    die(f"{model} was not found on the Hugging Face Hub (or it is private)")
+    die(f"{model} was not found on the Hugging Face Hub (or it is private); ./run.sh --list shows the models here")
 
 
 def argument_parser():
@@ -244,8 +245,8 @@ def argument_parser():
         epilog="Use ./run.sh --cloud lambda|runpod or ./run.sh --cloud --help.",
         description=f"loyalty-bench runs Hugging Face models by {AUTHOR} as local OpenClaw agents.")
     parser.add_argument("model", nargs="?",
-                        help="menu number, Hugging Face repo id or local model folder, or several separated "
-                             "by commas, such as 2,6 (default: show the menu)")
+                        help="menu number or name, Hugging Face repo id or local model folder, or several "
+                             "separated by commas, such as 2,6 (default: show the menu)")
     parser.add_argument("-m", "--message", help="send one message, print the reply and exit")
     parser.add_argument("--device", choices=list(devices.DEVICES),
                         help="where the models run (default: auto, an NVIDIA GPU with room, then Apple's GPU, "
@@ -253,6 +254,8 @@ def argument_parser():
     parser.add_argument("--agent", choices=[agent_id for agent_id, *_ in AGENTS],
                         help="the agent that runs the models (default: openclaw, the only one so far)")
     parser.add_argument("--list", action="store_true", help="print the menu and exit")
+    parser.add_argument("--doctor", action="store_true",
+                        help="check this machine and say how to fix what is missing; nothing is installed")
     parser.add_argument("--benchmark", nargs="?", const="", metavar="NAMES",
                         help="run benchmarks instead of the chat: one name, or several separated by commas "
                              "(without NAMES: pick from the benchmark menu)")
@@ -774,18 +777,33 @@ def resolve_choice(choice):
     die(f"'{choice}' is not a menu number, a Hugging Face repo id (owner/name) or an existing folder")
 
 
+def named_in_menu(name, menu):
+    """The repo id of the numbered menu row that `name` (no owner, letter case ignored) names, as the menu shows the
+    row or as the last part of its repo id. A name no row has, or more than one, ends the launch in one line."""
+    wanted = name.lower()
+    match = {row["id"] for row in menu if wanted in (row["name"].lower(), row["id"].split("/")[-1].lower())}
+    if len(match) == 1:
+        return match.pop()
+    if match:
+        die(f"'{name}' names more than one model: {', '.join(sorted(match))}. Give one of these in full")
+    die(f"'{name}' is not in the model menu (./run.sh --list), a Hugging Face repo id (owner/name) or an existing "
+        "folder" + ui.did_you_mean(name, [row["id"].split("/")[-1] for row in menu]))
+
+
 def resolve_choices(text, rows, *, read_menu=None):
     """The models a command line names, separated by commas or spaces as at the menu's question
-    (ui.items: menu numbers or ranges of them such as 6-8, checked by ui.span; repo ids; folders),
-    as (model, name, is_local) in the order given, without repeats. Returns (models, rows): the menu
-    rows are loaded here when a number needs them. A caller with a Menu passes its read method to
-    keep notes and precision reads on that Menu. A folder whose name looks like a number is still
-    a folder, and one whose name holds a space is taken whole between commas."""
+    (ui.items: menu numbers or ranges of them such as 6-8, checked by ui.span; names as the menu shows them,
+    named_in_menu; repo ids; folders), as (model, name, is_local) in the order given, without repeats. Returns
+    (models, rows): the menu rows are loaded here when a number or a menu name needs them. A caller with a Menu
+    passes its read method to keep notes and precision reads on that Menu. A folder whose name looks like a
+    number is still a folder, and one whose name holds a space is taken whole between commas."""
     items = ui.items(text, whole=lambda part: Path(part).expanduser().is_dir())
     if not items:
         die("no model given; pass a menu number, repo id or folder, or several separated by commas or spaces")
     by_number = [item for item in items if ui.NUMBER.fullmatch(item) and not Path(item).expanduser().is_dir()]
-    if by_number and rows is None:
+    by_name = [item for item in items if item not in by_number and "/" not in item
+               and precision.local_folder(item) is None]
+    if (by_number or by_name) and rows is None:
         rows = (read_menu or load_menu)()[0]
     menu = numbered(rows or [])
     chosen = {}
@@ -795,6 +813,9 @@ def resolve_choices(text, rows, *, read_menu=None):
                 models = [(menu[n - 1]["id"], menu[n - 1]["id"], False) for n in ui.span(item, len(menu), "model number")]
             except ValueError as err:
                 die(str(err))
+        elif item in by_name:
+            repo_id = named_in_menu(item, menu)
+            models = [(repo_id, repo_id, False)]
         else:
             models = [resolve_choice(item)]
         for model in models:
@@ -2460,14 +2481,6 @@ def placement_line(name, placement):
     return f"{name}: {placement['why']}."
 
 
-def ram_gb():
-    """This machine's RAM in GB, or None when the system does not say."""
-    try:
-        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
-    except (AttributeError, ValueError, OSError):
-        return None
-
-
 def ram_least_gb(counts):
     """The least RAM models of these parameter counts hold on the CPU or Apple's GPU, loaded side by side: their
     weights alone in float32, CPU_MIN_BYTES_PER_PARAMETER each (a lower bound; the one home of this rule)."""
@@ -2961,6 +2974,7 @@ def chat(chosen, args, rows, borrowed, plugin_dir, temperatures, plan=None, fact
             model_id, session = COMPARE_MODEL_ID, compare_session_name([model for model, _, _ in chosen])
         write_config(model_id, port, plugin_dir)
         if args.message:
+            print("Asking through OpenClaw, which takes about 10 seconds to start ...", flush=True)
             once = ["agent", "--local", "--agent", "main", "--session-id", f"once-{uuid.uuid4().hex[:12]}",
                     "--message", args.message]
             return one_message_status(run_openclaw(once, one_message=True))
@@ -3365,6 +3379,8 @@ def launch():
     each session ends with the question what next (next_session), the first step of a new selection, until
     Quit; the exit status is then the last session's."""
     args = parse_args()
+    if args.doctor:     # run.sh answers it before this file starts, with what tools.sh knows of uv and Node.js
+        die("run it as ./run.sh --doctor")
     hub.limit_waits()   # before any Hub request: none of them may wait for ever (hub.HUB_TIMEOUT)
     REPO_CODE["all"], REPO_CODE["again"] = args.allow_repo_code, asks_after_session(args)
     disable_progress_bars()   # this process downloads only small files; the model download (a child) shows its bars

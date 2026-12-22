@@ -847,7 +847,8 @@ def find(benchmarks, wanted):
     match = next((b for b in benchmarks if wanted in (b.name, b.repo_id)), None) or \
         next((b for b in benchmarks if b.name.lower() == wanted.lower()), None)
     if match is None:
-        raise BrowseError(f"there is no benchmark named '{wanted}'; ./run.sh --browse lists them")
+        raise BrowseError(f"there is no benchmark named '{wanted}'; ./run.sh --browse lists them"
+                          + ui.did_you_mean(wanted, [b.name for b in benchmarks]))
     return match
 
 

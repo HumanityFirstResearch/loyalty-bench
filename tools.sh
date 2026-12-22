@@ -119,6 +119,7 @@ unpack() {
     # Unpack the zip or tar.gz file $2 into folder $4 with Python $1, but only when its SHA-256 is $3.
     "$1" -I - "$2" "$3" "$4" << 'PY'
 import hashlib
+import os
 import sys
 import tarfile
 import zipfile
@@ -132,10 +133,15 @@ if zipfile.is_zipfile(path):
     with zipfile.ZipFile(path) as archive:
         archive.extractall(folder)
 else:
-    if hasattr(tarfile, "data_filter"):     # the safe way to unpack, which older Pythons do not have
-        tarfile.TarFile.extraction_filter = staticmethod(tarfile.data_filter)
+    # The hash above is what makes this file trusted. tarfile's "data" filter is not used: the one in Ubuntu 22.04's
+    # Python 3.10.12 refuses harmless links such as bin/npm -> ../lib/node_modules/npm/bin/npm-cli.js.
+    if hasattr(tarfile, "fully_trusted_filter"):
+        tarfile.TarFile.extraction_filter = staticmethod(tarfile.fully_trusted_filter)
     with tarfile.open(path) as archive:
-        archive.extractall(folder)
+        members = archive.getmembers()
+        for member in members:      # root would otherwise restore the owner the archive was built by
+            member.uid, member.gid, member.uname, member.gname = os.getuid(), os.getgid(), "", ""
+        archive.extractall(folder, members)
 PY
 }
 

@@ -229,6 +229,18 @@ class CloudSetupTest(unittest.TestCase):
                              env={"PATH": f"{npx.parent}:{self.world.real}"})
         self.assertTrue(out.stdout.startswith("npx via "), out.stdout + out.stderr)
 
+    def test_the_systems_own_python_can_unpack_both_tools(self):
+        # Setup runs on whatever python3 the machine has, not on the one these tests run on. The tarfile module of
+        # Ubuntu 22.04's 3.10.12 refuses the Node.js archive's links under its "data" filter.
+        system = "/usr/bin/python3"
+        if subprocess.run([system, "-c", "import sys; sys.exit(sys.version_info < (3, 9))"],
+                          capture_output=True, timeout=20).returncode:
+            self.skipTest(f"{system} is older than 3.9 or does not run")
+        (self.world.real / "python3").unlink()
+        os.symlink(system, self.world.real / "python3")
+        self.assertRan(self.world.run("--model", "org/model"))
+        self.assertEqual(self.world.tools()["node_version"], NODE_PINNED)
+
     def test_without_python_it_says_what_to_install(self):
         (self.world.real / "python3").unlink()
         self.assertRefused(self.world.run("--model", "m"), "Python 3.9 or newer is needed to set up uv")

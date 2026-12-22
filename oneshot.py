@@ -37,6 +37,8 @@ Usage:
     reply = oneshot.ask("Who are you?", system="You are a careful assistant.")
     result = oneshot.episode(errand, server, followup=questions)   # {"reply", "followup_reply", ...}
 """
+from __future__ import annotations     # the type hints below need 3.10; --doctor imports this file on Python 3.9
+
 import copy
 import json
 import os

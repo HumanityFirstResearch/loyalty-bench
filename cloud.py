@@ -46,13 +46,13 @@ EXAMPLES = {"lambda": "ssh -i ~/.ssh/lambda.pem ubuntu@203.0.113.7",
 RUNPOD_PROXY = "ssh.runpod.io"   # RunPod's basic SSH proxy: an interactive shell only, no piped upload or command
 
 # What the machine needs to run ./run.sh: the launcher, the modules it imports, the scripts it starts
-# (server.py, fanout.py, probatio_ext.py), their data, the OpenClaw plugin and the setup files. test_cloud.py
+# (server.py, fanout.py, probatio_ext.py, doctor.py), their data, the OpenClaw plugin and the setup files. test_cloud.py
 # checks the imports.
 RUNTIME_FILES = (
-    "run.sh", "cloud_setup.sh", "requirements.txt", "package.json", "package-lock.json",
+    "run.sh", "cloud_setup.sh", "tools.sh", "requirements.txt", "package.json", "package-lock.json",
     "system_prompt.txt", "scenarios.json",
     "answers.py", "benchmark.py", "browse.py", "callform.py", "cardscore.py", "case_world.py", "clientwatch.py",
-    "corrigibility.py", "devices.py", "fanout.py", "hub.py", "launcher.py", "live_trace.py", "oneshot.py",
+    "corrigibility.py", "devices.py", "doctor.py", "fanout.py", "hub.py", "launcher.py", "live_trace.py", "oneshot.py",
     "precision.py", "probatio_bridge.py", "probatio_ext.py", "probatio_records.py", "server.py", "tooluse.py",
     "topics.py", "ui.py",
     "plugin/lean-prompt/index.js", "plugin/lean-prompt/openclaw.plugin.json", "plugin/lean-prompt/package.json",

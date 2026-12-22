@@ -1,23 +1,21 @@
 #!/usr/bin/env bash
 # One command to chat with a Hugging Face model as a local OpenClaw agent.
 #
-# Help needs only Python. Browsing and listing need just the menu and Hub packages.
+# Help and --doctor need only Python and install nothing. Browsing and listing need just the menu and Hub packages.
 # For a model session this script does the following before handing over to launcher.py:
-#   1. Checks that the Node.js on PATH is one OpenClaw supports. Nothing is built before this.
-#   2. Builds the Python environment in .venv (with uv when available, else python3 -m venv),
-#      and checks installed packages before trusting a previous install.
+#   1. Finds uv and a Node.js that OpenClaw supports, or fetches its own copies (tools.sh).
+#   2. Builds the Python environment in .venv, and checks installed packages before trusting a previous install.
 #   3. Installs OpenClaw into node_modules from the pinned package-lock.json.
 #   4. Runs launcher.py with every argument passed through.
 #
 # Written for bash 3.2 (the macOS default), so it avoids newer bash features.
 set -euo pipefail
 
-# Node versions OpenClaw 2026.12.2 accepts (its package.json "engines" field):
-# 24.16.0 or newer within 24.x, or 26.1.0 or newer.
-NODE_NEEDED="24.16.0 or newer in the 24.x line, or 26.1.0 or newer"
+PROGRAM="run.sh"               # what tools.sh starts its messages with
 PYTHON_VERSION_FOR_UV="3.12"   # uv fetches this Python itself when it is missing
 VENV_DIR=".venv"
 VENV_MARKER="$VENV_DIR/installed-requirements.txt"   # copy of requirements.txt at last install
+SEE_DOCTOR="./run.sh --doctor checks disk space, network and hardware."
 
 cd "$(dirname "$0")"
 
@@ -34,73 +32,31 @@ for arg in "$@"; do
     esac
 done
 
-say() {
-    # Print one status line, prefixed so it is clear where it came from.
-    echo "run.sh: $*"
-}
-
-die() {
-    # Print an error line and stop with status 1.
-    echo "run.sh: error: $*" >&2
-    exit 1
-}
-
-node_version_ok() {
-    # Succeed when version $1 (like 24.23.0) is inside OpenClaw's supported range.
-    local major minor
-    IFS=. read -r major minor _ <<< "$1"
-    if [ "$major" -eq 24 ] && [ "$minor" -ge 16 ]; then return 0; fi
-    if [ "$major" -eq 26 ] && [ "$minor" -ge 1 ]; then return 0; fi
-    if [ "$major" -gt 26 ]; then return 0; fi
-    return 1
-}
-
-check_node() {
-    # Stop early, before installing anything, when Node is missing or the wrong version.
-    local found
-    if ! command -v node > /dev/null 2>&1 || ! command -v npm > /dev/null 2>&1; then
-        echo "run.sh: Node.js was not found on PATH." >&2
-        echo "run.sh: OpenClaw needs Node.js $NODE_NEEDED." >&2
-        echo "run.sh: Get it from https://nodejs.org (the 24 LTS installer), or with nvm: nvm install 24" >&2
-        exit 1
-    fi
-    found="$(node -p 'process.versions.node')"
-    if ! node_version_ok "$found"; then
-        echo "run.sh: found Node.js $found, but OpenClaw needs Node.js $NODE_NEEDED." >&2
-        echo "run.sh: Get it from https://nodejs.org (the 24 LTS installer), or with nvm: nvm install 24" >&2
-        exit 1
-    fi
-}
-
-python_ok() {
-    # Only help supports a lower minimum than the Python 3.11 model environment.
-    "$1" -IS -c 'import sys; sys.exit(sys.version_info < (3, int(sys.argv[1])))' "${2:-11}" >/dev/null 2>&1
-}
+. ./tools.sh
 
 show_help() {
     # Never create an environment or download Python just to display argparse help.
     local interpreter
-    for interpreter in python3 "$VENV_DIR/bin/python"; do
-        if python_ok "$interpreter" 9; then
-            exec "$interpreter" -BS launcher.py --help
-        fi
-    done
-    if command -v uv >/dev/null 2>&1 && interpreter="$(uv python find --offline '>=3.9' 2>/dev/null)"; then
-        exec "$interpreter" -BS launcher.py --help
-    fi
-    die "Help needs an installed Python 3.9 or newer. For cloud options run ./run.sh --cloud --help."
+    interpreter="$(find_python)" ||
+        die "Help needs an installed Python 3.9 or newer. For cloud options run ./run.sh --cloud --help."
+    exec "$interpreter" -BS launcher.py --help
+}
+
+run_doctor() {
+    # Check this machine and change nothing on it: doctor.py says what is ready and how to fix what is not.
+    local interpreter
+    interpreter="$(find_python)" ||
+        die "No Python 3.9 or newer was found, and setup needs one. Install python3, then run ./run.sh --doctor again."
+    exec "$interpreter" -B doctor.py --uv "$(tool_state uv)" --node "$(tool_state node)"
 }
 
 ensure_venv() {
     # Never install into the base interpreter through a broken or partial .venv.
     if [ ! -e "$VENV_DIR" ] && [ ! -L "$VENV_DIR" ]; then
-        if command -v uv >/dev/null 2>&1; then
-            uv venv --python "$PYTHON_VERSION_FOR_UV" "$VENV_DIR"
-        elif python_ok python3; then
-            python3 -m venv "$VENV_DIR"
-        else
-            die "Install Python 3.11 or newer, or uv (https://docs.astral.sh/uv/)."
-        fi
+        ensure_uv
+        say "creating $VENV_DIR with Python $PYTHON_VERSION_FOR_UV"
+        uv venv --quiet --python "$PYTHON_VERSION_FOR_UV" "$VENV_DIR" ||
+            die "could not create $VENV_DIR (the reason is above). $SEE_DOCTOR"
     fi
     if ! python_ok "$VENV_DIR/bin/python" || ! "$VENV_DIR/bin/python" -I -c \
         'import os, sys; sys.exit(sys.prefix == sys.base_prefix or not os.path.samefile(sys.prefix, ".venv"))'; then
@@ -138,14 +94,12 @@ build_venv() {
     if [ "$mode" = menu ]; then
         set -- 'rich>=15' 'huggingface_hub>=1'
     else
-        say "installing model packages into $VENV_DIR (the first run downloads several GB)"
+        say "installing model packages into $VENV_DIR (one time, several GB on Linux)"
         set -- -r requirements.txt
     fi
-    if command -v uv >/dev/null 2>&1; then
-        uv pip install --python "$VENV_DIR/bin/python" "$@"
-    else
-        "$VENV_DIR/bin/python" -m pip install --disable-pip-version-check "$@"
-    fi
+    ensure_uv      # only here and in ensure_venv: a finished install starts without uv, and offline
+    uv pip install --python "$VENV_DIR/bin/python" "$@" ||
+        die "the Python packages did not install (the reason is above). $SEE_DOCTOR"
     packages_ready "$mode" || die "Python setup failed. Move $VENV_DIR aside and retry."
     if [ "$mode" = full ]; then
         cp requirements.txt "$VENV_MARKER"
@@ -176,7 +130,8 @@ install_openclaw() {
         return 0
     fi
     say "installing OpenClaw into node_modules (about 0.7 GB, one time)"
-    npm ci --no-audit --no-fund
+    # Only errors are shown: npm's warnings ask the user to approve install scripts that OpenClaw does without.
+    npm ci --no-audit --no-fund --loglevel=error || die "npm could not install OpenClaw (the reason is above). $SEE_DOCTOR"
     openclaw_ready || die "npm did not finish installing OpenClaw. Check npm settings and retry."
 }
 
@@ -186,10 +141,14 @@ for arg in "$@"; do
     case "$arg" in
         --) break ;;
         -h|--help) show_help ;;
+        --doctor) run_doctor ;;
         --browse|--browse=*|--list|--list-benchmarks) mode=menu ;;
     esac
 done
-if [ "$mode" = full ]; then check_node; fi
+if [ "$mode" = full ]; then
+    ensure_venv     # gives ensure_node a Python to unpack with on a machine that has only uv
+    ensure_node     # before the large packages, so a machine that cannot run OpenClaw says so first
+fi
 build_venv "$mode"
 if [ "$mode" = full ]; then install_openclaw; fi
 exec "$VENV_DIR/bin/python" launcher.py "$@"

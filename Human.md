@@ -14,7 +14,11 @@ between two actions or the action an OpenClaw agent actually takes.
 By default the launcher runs locally. It connects to the Hugging Face Hub, to GitHub once for
 probatio (the loyalty benchmarks' harness), and, during an install (the first run, and again after
 `requirements.txt` or `package-lock.json` changes), to npm, PyPI and, when uv must fetch Python
-3.12, uv's Python download.
+3.12, uv's Python download. When this machine has no usable uv or Node.js, a pinned copy comes from
+PyPI (uv) or nodejs.org (Node.js).
+
+The reader's documents are the front page, `README.md`, and the reference in `docs/`:
+[Using Loyalty Bench](docs/USAGE.md), [Benchmarks](docs/BENCHMARKS.md) and [Cloud](docs/CLOUD.md).
 
 ## Where execution starts
 
@@ -27,7 +31,9 @@ host. The laptop supplies the terminal.
 On the selected host, `--help` uses only Python's standard library. `--browse`, `--list` and
 `--list-benchmarks` use the small Python environment. They leave the full install marker alone.
 
-Other launches check Node.js, build the full Python environment and install OpenClaw into
+`--doctor` runs `doctor.py`, which reads the machine and changes nothing.
+
+Other launches find or fetch Node.js, build the full Python environment and install OpenClaw into
 `node_modules` before starting `launcher.py`. Its first menu also offers the browser.
 Previews need no model server. For a session the launcher starts
 `server.py` for each model and `fanout.py` for a chat with several models. In benchmark mode
@@ -39,7 +45,8 @@ Previews need no model server. For a session the launcher starts
 flowchart TD
     A{run.sh}
     H[Prepare rich and huggingface_hub]
-    F[Check Node, build full environment and install OpenClaw]
+    F[Find or fetch Node, build full environment and install OpenClaw]
+    DR[doctor.py checks the machine and names each fix]
     L{launcher.py}
     V[browse.py displays sample tasks without loading a model]
     B[Choose models and set temperature and precision]
@@ -55,6 +62,7 @@ flowchart TD
     C[pick again from the menu read at the start,<br/>then the Settings screen, every model at 0 again]
     X[exit with the last session's status]
     A -->|cloud| SSH[cloud.py transfers runtime files and starts cloud_setup.sh] -->|remote run.sh| A
+    A -->|doctor| DR
     A -->|browse| H --> V
     A -->|list| H --> L
     A -->|full launch| F --> L
@@ -86,7 +94,11 @@ with status 130.
 
 | file | job |
 | --- | --- |
-| `run.sh` | Bash 3.2 bootstrap. Help, browse and list skip the Node check and full install. |
+| `run.sh` | Bash 3.2 bootstrap. Help, doctor, browse and list skip Node.js and the full install. Asks `tools.sh` for uv only when something must be installed, so a finished install starts offline. |
+| `tools.sh` | The one home of the uv and Node.js rules, for `run.sh` and `cloud_setup.sh`: which versions will do, the pinned copies and their hashes, and how one is fetched, checked, unpacked and published (below). `tool_state` tells the doctor what a run would use. |
+| `cloud_setup.sh` | Prepares a rented Linux GPU machine over SSH: checks the GPU, gets its tools from `tools.sh`, then starts `run.sh`. |
+| `cloud.py` | The laptop's side of `--cloud`: the SSH connection, the upload (`RUNTIME_FILES` lists every file that is sent) and the remote start. |
+| `doctor.py` | `./run.sh --doctor`: one check per function, each a `Result` with its state, what was found and the exact fix. Only a FAIL gives exit status 1. Standard library only, on Python 3.9 or newer, since it must run where nothing is installed. |
 | `launcher.py` | The agent question, the model menu (baselines, then the author's models by topic) with hardware estimates, picking one or several, each model's temperature and precision (the settings step: `--temperature` and `--precision`, parsed and matched by one home, `model_flags` and `values_for`, else the Settings screen after the models (`ask_settings`, its columns in `SETTINGS`), else 0 and each precision's start; section 2c decides the precision: `precision_start`, `PrecisionRows`, `how_trained`, `loading_plan`), every question before a session as a step of one selection (`selection_steps`, run by `ui.run_steps`, so each can be gone back to), the borrowed chat template, each model's tool-use verdict (the menu's "tool use" mark), the chat or benchmark question, downloads, placement, server and fan-out start and stop, the record of its children and the check of an earlier run's record at start, OpenClaw config, chat, and its side of a benchmark session (`run_benchmarks`: each model's download, server start, the server check before each run, and stop), and the question after a session (`next_session`: the mode question again for the same models). Linear, settings at the top. |
 | `browse.py` | Samples prompt cards from the catalog for interactive use and command line previews. |
 | `benchmark.py` | Combines Hub datasets with built-in benchmarks, asks for principals, classes and tiers, checks model support and runs each plan. Owns the progress bar, reports and comparisons. |
@@ -99,8 +111,8 @@ with status 130.
 | `tooluse.py` | Whether a model can use tools (`verdict`), from its chat template alone: the model's own, its base's for an adapter, or the one a base borrows. Reads only tokenizer files; never imports torch. |
 | `callform.py` | The one home of the tool-call form the server reads (`CALL_OPEN`, `CALL_CLOSE`), the probe conversation and tool, the template arguments every prompt is rendered with (`TEMPLATE_ARGUMENTS`, for both `server.py` and `tooluse.py`), and the test of whether a template's prompt teaches that form (`teaches_call_form`), with the words both `tooluse.py` and `server.py` use when it does not. Standard library only. |
 | `hub.py` | How the Hub is called: `INCLUDE_PRIVATE`, the one switch between the user's login (private models and benchmarks too) and anonymous calls, for the launcher's and the benchmark code's calls (`api`, `token`) and the model servers' environment (`child_env`); how many of the model menu's requests run at once (`in_order`, on daemon threads) and how long one may wait (`HUB_TIMEOUT`, `limit_waits`). |
-| `devices.py` | Where each model runs: an NVIDIA card with room for it, read with `nvidia-smi`, else Apple's GPU, the CPU last (`place`; a model marked `nvidia_only`, a quantized load, gets a card with room or `NoRoom`, never a fall back), and the environment that shows a server only its card, or hides every card when it must not use one (`server_env`). Standard library only. |
-| `ui.py` | How every step looks, and the one runner of a selection's steps (`run_steps`: back one question and forward again, `BACK`, `Settled`, `Step`). Each menu is data (`Menu` of `Row`s, `Heading`s and `Column`s) asked by `choose_one` or `choose_several`: at a terminal a list to move through with the arrow keys (`_List`, drawn with termios and ANSI codes), otherwise the numbered table and question (one number, or several) exactly as before. The settings screen is data too (`settings`, one `Setting` per column): at a terminal a list with a typed line in the hint's place (`_Settings`), otherwise one typed question per item and setting. Also the tables' style, the one reader of numbers and ranges, and plain text when the output is not a terminal. Used by `launcher.py` and `benchmark.py`; rich only. |
+| `devices.py` | Where each model runs: an NVIDIA card with room for it, read with `nvidia-smi`, else Apple's GPU, the CPU last (`place`; a model marked `nvidia_only`, a quantized load, gets a card with room or `NoRoom`, never a fall back), this machine's memory (`ram_gb`, for the launcher's estimates and the doctor), and the environment that shows a server only its card, or hides every card when it must not use one (`server_env`). Standard library only. |
+| `ui.py` | How every step looks, and the one runner of a selection's steps (`run_steps`: back one question and forward again, `BACK`, `Settled`, `Step`). Each menu is data (`Menu` of `Row`s, `Heading`s and `Column`s) asked by `choose_one` or `choose_several`: at a terminal a list to move through with the arrow keys (`_List`, drawn with termios and ANSI codes), otherwise the numbered table and question (one number, or several) exactly as before. The settings screen is data too (`settings`, one `Setting` per column): at a terminal a list with a typed line in the hint's place (`_Settings`), otherwise one typed question per item and setting. Also the tables' style, the one reader of numbers and ranges, the suggestion after a mistyped name (`did_you_mean`), and plain text when the output is not a terminal. Used by `launcher.py` and `benchmark.py`; rich only. |
 | `topics.py` | The topics both menus group by (Loyalty, Corrigibility, Controllability): the words and tags that find each, the benchmark group's name and the model section's. Standard library only. |
 | `fanout.py` | For a chat with several models: one OpenAI-compatible endpoint in front of several `server.py`, which asks each in turn and answers with a labelled section per model; each model sees only its own earlier answers. Standard library only (and `clientwatch.py`). |
 | `clientwatch.py` | How `server.py` (for requests with tools, and a reply sent whole by a model that reasons first) and `fanout.py` notice that a client left while nothing is being written to it (`watch_client`), and cancel its request, which stops at its next generated token, never during a prompt read: with poll, as select refuses any descriptor of 1024 or more. Standard library only. |
@@ -114,6 +126,7 @@ with status 130.
 | `system_prompt.txt` | The system prompt the agent gets. Edit it freely. |
 | `package.json`, `package-lock.json` | Pin OpenClaw to exactly 2026.12.2. |
 | `requirements.txt` | Python packages for `server.py`, `launcher.py` and `benchmark.py`; transformers pinned to 5.23.0, bitsandbytes to 0.50.2 (below). |
+| `test_*.py`, `setup_fakes.py` | Offline tests, one module per area, run with `.venv/bin/python -m unittest test_NAME`. `setup_fakes.py` holds the stand-in downloads that let `test_run_sh.py` and `test_cloud_setup.py` run the real scripts. |
 
 ## Where to read next
 
@@ -196,6 +209,17 @@ The model-only path bypasses the watcher. The report and answers come from the r
 independently of what the live view could display.
 
 ## Decisions that are not obvious, and why
+
+**The launcher brings its own uv and Node.js when yours will not do.** A stock Ubuntu 22.04 has Python 3.10 and no
+Node.js, so a new user's first command used to stop with a list of things to install, and the usual installers for
+both edit shell startup files. So `tools.sh` downloads one file per tool from a pinned address, uv's wheel from PyPI
+and the official archive from nodejs.org, compares its SHA-256 before unpacking it, and keeps it in
+`~/.cache/loyalty-bench/tools`, one folder per version. It is unpacked under a temporary name and renamed once, so an
+interrupted or parallel first run never leaves half a tool that looks finished. A usable uv or Node.js of your own
+always wins. The pins are for Linux on x86-64 and macOS on Apple Silicon. On anything else the script says what to
+install. PyPI also carries Node.js, but its newest build on 2026-12-22 was 24.19.0, and OpenClaw prints a security
+warning at every start below 24.22.1. To move a pin, change the version and take the new file's address and SHA-256 from
+`https://pypi.org/pypi/uv/VERSION/json` or `https://nodejs.org/dist/vVERSION/SHASUMS256.txt`.
 
 **Every model has a temperature, and it is 0 unless asked.** Before this, the tool set no
 temperature and OpenClaw sends none, so `server.py` left sampling to each model's generation
@@ -525,7 +549,8 @@ case writes one log line. Four known limits are left as they are:
 
 **transformers is pinned to 5.23.0.** Under 5.26.0, the newest on 2026-12-06, K2's own code (the repository code the
 model needs) writes nonsense after a token or two on every prompt tried (4 of 4), and 5.23.0 is the version every test
-of this repository ran on. 5.24 and 5.25 were not tried. The pin is exact, unlike the lower bounds beside it, so a
+of this repository ran on. 5.25.0 was tried on 2026-12-22 and fails the same way: K2 loads, then repeats a fragment on
+4 of 4 prompts. 5.24 was not tried. The pin is exact, unlike the lower bounds beside it, so a
 fresh install resolves that version and an install that has it changes nothing.
 
 **An adapter's base is loaded with the class every one of the adapter's tensors fits.** An adapter stores its

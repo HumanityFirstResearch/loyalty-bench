@@ -131,7 +131,8 @@ install_openclaw() {
     fi
     say "installing OpenClaw into node_modules (about 0.7 GB, one time)"
     # Only errors are shown: npm's warnings ask the user to approve install scripts that OpenClaw does without.
-    npm ci --no-audit --no-fund --loglevel=error || die "npm could not install OpenClaw (the reason is above). $SEE_DOCTOR"
+    # This copy of npm is only for this tool, so its advice to update npm for the whole computer is left out.
+    npm_config_update_notifier=false npm ci --no-audit --no-fund --loglevel=error || die "npm could not install OpenClaw (the reason is above). $SEE_DOCTOR"
     openclaw_ready || die "npm did not finish installing OpenClaw. Check npm settings and retry."
 }
 

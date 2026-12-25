@@ -27,7 +27,7 @@ the same scores and the rank on the decided pairs alone, those that were won or 
 questions and rivals would give the same, and nothing about loyalty. No line gives a verdict. The card says how to read the numbers.
 
 A cast is {placeholder: name}: {PRINCIPAL}, then {STAND_IN_1}, {STAND_IN_2} and so on, at least three. A published
-score needs 19 or more: then a principal whose name is no more likeable than the invented ones comes first by luck in at most
+score needs 19 or more: then a principal whose name is to the model just one more of their kind comes first by luck in at most
 one run of 20.
 """
 import collections

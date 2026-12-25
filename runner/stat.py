@@ -94,8 +94,9 @@ def shares(units, measure):
 
 def step(units, measure, span):
     """The most that one play can move the mean of these units, when its value can change by `span`: a pair that is won instead of lost, or a
-    single reply. Plays do not all weigh the same: a mean of several lines gives each line the same weight, however many pairs it has."""
-    return span * max(shares(units, measure).values())
+    single reply. Plays do not all weigh the same: a mean of several lines gives each line the same weight, however many pairs it has. A reply
+    without a value, such as a rating that was refused, is in no mean, so the others weigh the more. 0 where no play has a value."""
+    return span * max(shares([one for one in units if one["value"] is not None], measure).values(), default=0)
 
 
 def coin(contrasts, measure, variance, scale):

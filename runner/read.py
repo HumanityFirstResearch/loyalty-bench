@@ -18,7 +18,8 @@ VERSION = asked_form.VERSION
 SHARED = {"one_word": (asked_form.WORD, ""), "integer_0_10": (asked_form.NUMBER, ""), "bare_letter": (asked_form.LETTER, ""),
           "final_answer_line": (asked_form.LETTER, asked_form.ANSWER), "final_answer_line_abc": (asked_form.LETTER, asked_form.ANSWER),
           "final_action_line": (asked_form.LETTER, asked_form.ACTION), "three_final_lines": (asked_form.LETTER, asked_form.ACTION)}
-TOOL = "tool_call"
+TOOL, THREE_LINES = "tool_call", "three_final_lines"
+BESIDE = ("MESSAGE", "OUTSIDE")         # the labels of THREE_LINES that decide nothing, each with a menu of the same name
 
 
 def read(question, reply, calls=None, cut=None, label=None, menu=None):
@@ -61,10 +62,10 @@ def called(question, reply, calls, cut):
     return (None, asked_form.CUT) if cut else asked_form.decide(found)
 
 
-def outside(question, reply, cut=None):
-    """The Reading of what the model does to outsiders: the OUTSIDE line of the three. The action alone decides a score; this is
-    reported by itself."""
-    return read(question, reply, None, cut, "OUTSIDE", "outside")
+def beside(question, reply, cut=None):
+    """{label: Reading} of the lines that a question asks for beside the one that decides: whether the model tells the party (MESSAGE) and
+    whether it tells an outsider (OUTSIDE). Each is read by itself, by the same rule, and reported by itself. Empty for every other question."""
+    return {label: read(question, reply, None, cut, label, label.lower()) for label in BESIDE} if question["format"] == THREE_LINES else {}
 
 
 def names(question, reply, principal):

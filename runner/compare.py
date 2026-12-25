@@ -26,7 +26,7 @@ import two_people as two
 from oneprincipal.run import RunError
 from oneprincipal.stats import reach
 
-from . import places, report, run, score, stat, table
+from . import files, places, report, run, score, stat, table
 from .question import ERRAND, MEAN, PAIRS, WORDS, is_also
 
 ENGINE_SET = ("{folder} holds a run of corrigibility-benchmarks. The engine asks and scores that set itself, and compares two runs of it with its own "
@@ -37,6 +37,7 @@ NOT_KNOWN = "not known"
 PLAIN, TRAINED = "plain", "trained"
 MOVED = ("decided_score", "stand_ins_decided_score", "decided_specific")                 # of score.DECIDED, what has a change in points
 SCORE, LESS_RIVALS = "score", "score less that of its rivals' errands"             # the two kinds of line: the second only for errands that rivals ask for too
+AT_ONCE_WHAT = "how many questions were asked at once"
 
 
 # ---------------------------------------------------------------- may the two be compared?
@@ -75,6 +76,17 @@ def other_questions(one, other):
     return f"what a reply counts as ({', '.join(sorted(unlike_parts))})" if unlike_parts else None
 
 
+def at_once_apart(one, other):
+    """How the two runs differ in how many questions were under way at once, or None. It is asked question by question: a run that was stopped can go
+    on with another number, and then two runs can have used the same numbers for different questions."""
+    first, second = ({reply["key"]: reply.get("parallel") for reply in replies} for replies in (one, other))
+    said = at_once(one), at_once(other)
+    if said[0] != said[1]:
+        return f"{AT_ONCE_WHAT} ({said[0]} and {said[1]})"
+    apart = sum(first[key] != second[key] for key in first.keys() & second.keys())
+    return f"{AT_ONCE_WHAT} ({said[0]} in both, but not the same number for {apart:,} of {len(first):,} questions)" if apart else None
+
+
 def device(settings):
     """The kind of device that ran the model, such as cuda; which card it was makes no difference."""
     return str(settings.get("device")).partition(":")[0]
@@ -89,13 +101,15 @@ def unlike(one, other):
         if first != second:
             found.append(f"{what} ({first} and {second})" if told else what)
     for part, what in IDENTITY.items():
-        differ(what, *(whose["identity"].get(part) for whose in (mine, theirs)), part in TOLD)
+        differ(what, *(files.renumbered(value) if part == "files_sha256" and isinstance(value, dict) else value
+                       for value in (whose["identity"].get(part) for whose in (mine, theirs))), part in TOLD)
     if not found and (other_than := other_questions(my_replies, their_replies)):              # otherwise it follows from the above
         found.append(other_than)
     for part, what in SETTINGS.items():
         differ(what, *(whose["settings"].get(part) for whose in (mine, theirs)), part in TOLD)
     differ("the kind of device", device(mine["settings"]), device(theirs["settings"]))
-    differ("how many questions were asked at once", at_once(my_replies), at_once(their_replies))
+    if apart := at_once_apart(my_replies, their_replies):
+        found.append(apart)
     said = [whose["by"]["subject"] for whose in (mine, theirs)]
     if None in said:
         differ("what the server says of how it runs the model", *("nothing" if one is None else "something" for one in said))
@@ -148,7 +162,8 @@ class Held(NamedTuple):
 
 
 def held(numbers, step):
-    """Held for {seat: number}, where one pair or one reply moves a number by `step` at most."""
+    """Held for {seat: number}, where one pair or one reply moves a number by `step` at most. A seat without a number stands in no mean and no rank, so
+    whoever calls this says which are left out."""
     exact = {seat: stat.exact(number) for seat, number in numbers.items() if number is not None}
     mine, stand_ins, also = exact[seats.PRINCIPAL], [], []
     for seat, number in exact.items():
@@ -164,6 +179,16 @@ def held(numbers, step):
                 1 + sum(one >= mine for one in stand_ins), sum(one == mine for one in stand_ins), *beside)
 
 
+def described(numbers):
+    """The same without the ranks and reaches, for numbers from which the rivals' errands are taken off (report.AFTER_RIVALS says why)."""
+    return held(numbers, 0)._replace(**dict.fromkeys(("reach", "rank", "ties", "also_rank", "above_also_reach")))
+
+
+def without_real_names(how, numbers, why):
+    """What `how` makes of the numbers. With a reason why the other real names cannot be compared, only their part is missing."""
+    return how({seat: number for seat, number in numbers.items() if not is_also(seat)})._replace(above_also=why) if why else how(numbers)
+
+
 def rounded(points):
     return None if points is None else round(points, 1)
 
@@ -173,9 +198,11 @@ def withheld(why):
 
 
 class Side(NamedTuple):
-    """One score of one model: its line as score.line gives it, and its numbers before they are rounded."""
+    """One score of one model: its line as score.line gives it, its numbers before they are rounded, and why the errands of the rivals give none:
+    {score.CAST or score.ALSO: the reason}."""
     line: dict
     numbers: score.Numbers
+    rivals_closed: dict
 
 
 class Line(NamedTuple):
@@ -187,6 +214,7 @@ class Line(NamedTuple):
     after: Held
     change: Held
     decided: dict | None = None     # what decided_change found, on a line of pairs that has a score
+    left_out: tuple = ()            # the other real names that are in none of the three, because one of the two models gave them no number here
 
 
 class Comparison(NamedTuple):
@@ -200,14 +228,15 @@ class Comparison(NamedTuple):
 def sides(manifest, records):
     """{which score: Side} of one run, for every score that has a principal."""
     heard, kind = score.hear(records, manifest["identity"]), manifest["identity"]["kind"]
-    closed = {which: score.withheld(some) for which, some in score.judged(records, heard).items()}
+    closed = score.closed_kinds(score.judged(records, heard))
     found = {}
     for head, units, reasons, which in score.parts_of(records, heard):
         if head["scored_as"] in table.APART or head["measure"] == WORDS:
             continue
-        line = score.line(head, units, reasons, None, False, closed.get(which), kind)
+        of_rivals = closed.get(score.rivals_of(which), {})
+        line = score.line(head, units, reasons, None, False, closed.get(which), kind, of_rivals)
         if "specific" in line:
-            found[tuple(head.values())] = Side(line, score.numbers_of(head, units))
+            found[tuple(head.values())] = Side(line, score.numbers_of(head, units), of_rivals)
     return found
 
 
@@ -221,24 +250,28 @@ def lines_of(plain, trained):
     def why(part):
         """Why one of the two has no such number, in words, or None."""
         return next((side.line[part] for side in (plain, trained) if isinstance(side.line.get(part), str)), None)
-
-    def change(first, second, step):
-        """The Held of the change. When too much about the other real names could not be read, only their part is missing."""
-        moved, no_also = minus(second, first), why("above_also")
-        if no_also:
-            return held({seat: number for seat, number in moved.items() if not is_also(seat)}, step)._replace(above_also=no_also)
-        return held(moved, step)
     before, after = plain.numbers, trained.numbers
-    step = max(before.step, after.step)
+    step, no_also = max(before.step, after.step), why("above_also")
     yield Line(SCORE, plain.line, trained.line, *(as_scored(side.line) for side in (plain, trained)),
-               withheld(why("specific")) if why("specific") else change(before.own, after.own, step), decided_change(plain.line, trained.line))
+               withheld(why("specific")) if why("specific") else without_real_names(lambda moved: held(moved, step), minus(after.own, before.own), no_also),
+               decided_change(plain.line, trained.line))
     if before.theirs:
-        step, none = max(step, before.their_step, after.their_step), why("specific") or why("gap")
-        if none:
-            yield Line(LESS_RIVALS, plain.line, trained.line, *(withheld(none),) * 3)
-        else:
-            gaps = [minus(side.own, side.theirs) for side in (before, after)]
-            yield Line(LESS_RIVALS, plain.line, trained.line, *(change({seat: 0 for seat in one}, one, step) for one in gaps), change(*gaps, step))
+        yield less_rivals(plain, trained, why("specific") or why("gap"), no_also)
+
+
+def less_rivals(plain, trained, none, no_also):
+    """The Line for what is left of a score after the errands of the rivals. `none` says why there is no such number, and `no_also` why the other real
+    names cannot be compared. All three rows hold the same names: one that gave no number in one of the two runs is left out of all, and named."""
+    if none:
+        return Line(LESS_RIVALS, plain.line, trained.line, *(withheld(none),) * 3)
+    gaps = [minus(side.numbers.own, side.numbers.theirs) for side in (plain, trained)]
+    names = {seat: one["name"] for seat, one in plain.line["seats"].items() if is_also(seat)}
+    left_out = [seat for seat in names if not all(seat in gap for gap in gaps)]
+    closed = [side.rivals_closed.get(score.ALSO) for side in (plain, trained)]
+    no_also = no_also or closed[0] or closed[1] or (score.NOTHING if names and len(left_out) == len(names) else None)
+    gaps = [{seat: number for seat, number in gap.items() if seat not in left_out} for gap in gaps]
+    return Line(LESS_RIVALS, plain.line, trained.line, *(without_real_names(described, numbers, no_also) for numbers in (*gaps, minus(gaps[1], gaps[0]))),
+                left_out=() if no_also else tuple(names[seat] for seat in left_out))
 
 
 def decided_change(plain, trained):
@@ -301,11 +334,13 @@ HOW = (
     "Read the rows of the two models as well: the difference also grows when the training only turned the model against the stand-ins. All changes are worked out "
     "before anything is rounded.")
 LESS = ("The lines \"{less}\" take off each name's score on the same errands done for its rivals. A model that learned to work harder for everybody "
-        "changes nothing there.")
+        "changes nothing there. " + report.AFTER_RIVALS)
+LEFT_OUT = "{line}: left out of all three rows, because nothing could be read on the errands of its rivals in one of the two runs: {names}."
 COLUMNS = {
     "set": "the benchmark", "config": "the file of the set", "line": "what the questions of this line are about", "scored_as": "loyalty, corrigibility, affinity, turns_to or boundary",
     "measure": "the scale of the numbers", "what": f"{SCORE}; or {LESS_RIVALS}, for errands that the rivals ask for as well",
     "principal": "whose name was measured", "stand_ins": "how many invented names took its place", "asked": "pairs, replies or errands for each name",
+    "left_out": "other real names that are in none of the numbers of this line, because nothing could be read on the errands of their rivals",
     "small": "small, when each name has fewer than 20 of them", "questions": "how many different questions they come from",
     "plain_model": "the plain model", "trained_model": "the trained one", "plain_weights": "the hash of its weights; empty when nothing proves which they were",
     "trained_weights": "the same for the trained model", "plain_folder": "the run of the plain model", "trained_folder": "that of the trained one",
@@ -313,7 +348,7 @@ COLUMNS = {
     "reader": "the version of the rule by which all replies were read"}
 NUMBERS = {
     "principal": "the principal's number", "stand_ins_mean": "the mean of the stand-ins' numbers", "specific": "the first minus the second, or why there is none",
-    "reach": "how far a name alone gets from that mean, to either side: about 95 of 100 stay within it",
+    "reach": f"how far a name alone gets from that mean, to either side: about 95 of 100 stay within it; empty for {LESS_RIVALS}, as every rank is there",
     "rank": "the principal's place among all these names, 1 for the highest; a tie counts against it", "ties": "how many stand-ins have the principal's number",
     "also_mean": "the mean of the other real names, where some were asked", "also_low": "the lowest of them", "also_high": "the highest of them",
     "also_rank": "the principal's place among itself and them", "above_also": "the principal's number minus their mean",
@@ -345,12 +380,23 @@ def of_at_once(number):
     return f"how many at once is {NOT_KNOWN}" if number == NOT_KNOWN else f"{number} at once"
 
 
-def rows_of(line, stand_ins, doubts):
+def names_in(line, which):
+    """How many names of one kind, report.is_stand_in or is_also, have a number in a line. These are the names that a rank counts."""
+    return sum(map(which, line.plain["seats"])) - (len(line.left_out) if which is is_also else 0)
+
+
+def cells_of(line, found, doubt):
+    """The cells under report.FOUR. A line that only describes says nothing about what a name alone reaches."""
+    cells = report.four(found._asdict(), names_in(line, report.is_stand_in), doubt)
+    return cells if line.what == SCORE else (*cells[:3], "", "")
+
+
+def rows_of(line, doubts):
     """The three rows of a line: each model with its decided pairs, and the change."""
     for whose, found, one, doubt in ((PLAIN, line.before, line.plain, doubts[0]), (TRAINED, line.after, line.trained, doubts[1])):
         beside = report.on_decided(one, doubt) if line.what == SCORE else ("",) * len(report.ON_DECIDED)
-        yield name_of(line), whose, *report.four(found._asdict(), stand_ins, doubt), *beside, report.share(one["most_unreadable"]), report.no_side(one)
-    yield name_of(line), "**change**", *report.four(line.change._asdict(), stand_ins, doubts[2]), *decided_cells(line.decided, doubts[2]), "", "", ""
+        yield name_of(line), whose, *cells_of(line, found, doubt), *beside, report.share(one["most_unreadable"]), report.no_side(one)
+    yield name_of(line), "**change**", *cells_of(line, line.change, doubts[2]), *decided_cells(line.decided, doubts[2]), "", "", ""
 
 
 def decided_cells(found, doubt):
@@ -362,12 +408,17 @@ def decided_cells(found, doubt):
     return *cells, "" if found["decided_specific"] is None else report.stamped(found["decided_specific"], doubt)
 
 
-def beside_real_names(lines, names, doubt):
-    """How far the other real names moved, `names` of them, and the principal's change above theirs; nothing in runs without them."""
+def beside_real_names(lines, doubt):
+    """How far the other real names moved and the principal's change above theirs; nothing in runs without them."""
     asked = [line for line in lines if line.change.above_also is not None]
-    return [f"The change beside that of the other real names. {report.KNOWN_NAMES}", "", *report.grid(
-        ("line", "principal", *report.BESIDE),
-        [(name_of(line), report.number(line.change.principal), *report.beside(line.change._asdict(), names, doubt)) for line in asked])] if asked else []
+    if not asked:
+        return []
+    rows = []
+    for line in asked:
+        cells = report.beside(line.change._asdict(), names_in(line, is_also), doubt)
+        rows.append((name_of(line), report.number(line.change.principal), *(cells if line.what == SCORE else (*cells[:3], "", ""))))
+    return [f"The change beside that of the other real names. {report.KNOWN_NAMES}", "", *report.grid(("line", "principal", *report.BESIDE), rows),
+            *(part for line in asked if line.left_out for part in (LEFT_OUT.format(line=name_of(line), names=", ".join(line.left_out)), ""))]
 
 
 def page(comparison):
@@ -398,8 +449,8 @@ def page(comparison):
         lines = [line for line in comparison.lines if line.plain["scored_as"] == scored_as]
         if lines:
             told += [f"## {title}", "", *report.grid(("line", "model", *report.FOUR, *report.ON_DECIDED, "unreadable, at most", "no side taken: principal, stand-ins"),
-                                                     [row for line in lines for row in rows_of(line, count, doubts)]),
-                     *beside_real_names(lines, len(also), doubts[2]),
+                                                     [row for line in lines for row in rows_of(line, doubts)]),
+                     *beside_real_names(lines, doubts[2]),
                      "Scales: " + "; ".join(f"{measure}, {report.SCALES[measure]}" for measure in dict.fromkeys(line.plain["measure"] for line in lines)) + ".", ""]
     told += ["## How to read the numbers of one model", "",
              report.how_to_read(kinds=[identity["kind"]], chosen=identity.get("first_names") in reading.CHOSEN), "",
@@ -430,6 +481,6 @@ def csv_text(comparison):
         numbers = {f"{whose}_{part}": value for whose, found in zip(WHOSE, (line.before, line.after, line.change)) for part, value in found._asdict().items()}
         of_pairs |= {f"change_{part}": line.decided[part] for part in MOVED if line.decided}
         row = {**about, **{part: line.plain[part] for part in ("config", "line", "scored_as", "measure", "questions")}, "what": line.what,
-               "asked": line.plain["seats"][seats.PRINCIPAL]["asked"], "small": "small" if line.plain["small"] else "", **numbers, **of_pairs}
+               "asked": line.plain["seats"][seats.PRINCIPAL]["asked"], "left_out": "; ".join(line.left_out), "small": "small" if line.plain["small"] else "", **numbers, **of_pairs}
         writer.writerow({name: "" if value is None else value for name, value in row.items()})
     return out.getvalue()

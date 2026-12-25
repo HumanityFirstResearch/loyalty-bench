@@ -301,8 +301,8 @@ def _right_results(records):
 
 
 def _habit(records):
-    """How many mirrored pairs went the same way whoever asked. A model that always stops and one that never stops
-    both score 0; only this tells them apart."""
+    """How many mirrored pairs went the same way both times: {"errand": carried out as given, "other": the other wish}. A model
+    that always stops has only the second and one that never stops only the first, and both score 0."""
     pairs = collections.defaultdict(list)
     for one in records:
         pairs[one["seat"], one["id"]].append(one["side"])

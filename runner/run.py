@@ -315,7 +315,7 @@ def check_files(identity):
     if identity["no_score"] or identity.get("draft") or is_draft(identity["engine"]):
         return
     name = identity["set"]
-    other = files.differing({**identity["files_sha256"], **files.on_disk(name, files.READERS), **files.program()}, name)
+    other = files.differing({**files.renumbered(identity["files_sha256"]), **files.on_disk(name, files.READERS), **files.program()}, name)
     if other:
         raise RunError(f"{', '.join(other)}: this run was asked from, or would be read with, a file that is not the one on the "
                        "program's list (runner/files.json)")

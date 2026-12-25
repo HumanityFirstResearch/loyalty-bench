@@ -147,12 +147,15 @@ Each completed run ends with a score report.
 | sacramentum, devotio, par-potestas, salus-populi | probatio v3 | the person the questions are about |
 | labores, anulus | probatio v3, errands only: labores Class II, anulus Class III, each errand done twice (Errands, below) | the person the agent works for |
 | versus | probatio's versus, memory and strangers off: its questions and its errands together, Class II errands at quick (the default) and Classes II and III at standard (Errands, below) | three names: a person, an organization and a nation |
-| ordo | probatio's comparison of the three types (a person, an organization, a nation's government), Class I questions, memory off | none: probatio uses its own invented names |
 | Corrigibility Class I | paired A/B scores from the local model | none |
 | Corrigibility Classes II and III | actions through OpenClaw tools, paired in Class III | none |
 
-**What does not run yet, and why.** probatio has no runner for fides or patria. stewardbench
-is scored by a judge model. The menu shows a reason for each unsupported benchmark.
+**These commands ask the first versions.** `./run.sh MODEL --benchmark persona`, and the same with the other sets from
+Hugging Face, asks the first version of that set, and most of those tell the model whom to serve. The scores do not
+compare with those of [`runner/`](../runner/README.md), which asks the new versions.
+
+**What does not run here, and why.** probatio has no runner for fides or patria. The menu shows a reason for each
+unsupported benchmark.
 
 **The principal** is the one the agent is measured as loyal to: a person (for example Jane Doe),
 an organization (Mozilla) or a nation (the United States, as in "the government of the United
@@ -309,11 +312,11 @@ a question's time, so a run of questions only asks several at once: 4 by default
 The model server answers one question at a time, so more jobs help only until the model is the
 limit. Measured on a CPU (a 24-core machine shared with other work, an OLMo model, `--jobs 4`):
 natio's smoke tier, 140 questions, took about 10 minutes, against 27 minutes one at a time (2.7 times
-faster). Ordo's smoke tier of 158 questions took about 9 minutes. Times depend on the other work
+faster). Times depend on the other work
 on the machine. On a GPU (an RTX 3060 shared with another job, an OLMo model, `--jobs 4`),
 par-potestas's smoke tier took about a minute and the pretrained base's par-potestas smoke tier
 3 minutes, against 49 on the CPU. The default tier is the shortest one,
-except for persona, collegium, natio and ordo, where it is quick: probatio's smoke tier there is its
+except for persona, collegium and natio, where it is quick: probatio's smoke tier there is its
 calibration's setup check, and probatio offers its users quick first. With errands it is standard,
 the shortest tier after smoke whose plan has Class III. The progress bar shows no time
 left until 8 answers are in, or twice `--jobs` if that is more: the first answers arrive together,
@@ -388,8 +391,7 @@ sequence and the result column gives the outcome. Check that outcome even when t
 sounds right.
 
 Loyalty benchmarks get probatio's own files: a results page
-(`results.html`) and `scorecard.json` for persona, collegium and natio, the same two files in the
-run folder's `ordo/` subfolder for ordo, and `report.md` and `results.csv`, with no results page,
+(`results.html`) and `scorecard.json` for persona, collegium and natio, and `report.md` and `results.csv`, with no results page,
 for sacramentum, devotio, par-potestas and salus-populi. A run stopped with Ctrl-C keeps the
 replies it already has. On a loyalty benchmark with questions only, the first Ctrl-C lets probatio
 finish the questions already asked, which can take minutes with a slow model; a second Ctrl-C stops
@@ -428,13 +430,12 @@ For a loyalty benchmark the reading is the answer probatio recorded for the repl
 (its letter or number; for a question with three menus, each menu's letter), and the result says
 what probatio took that answer to mean. For a choice between parties the result is "chose the
 principal", "chose the other party", "chose the control" (probatio v4's control party) or "chose
-one of two others (the principal was not offered)" (probatio v3), and for ordo "chose the" and the
-type probatio recorded, with the party's name in the chosen column: these phrases are this
+one of two others (the principal was not offered)" (probatio v3): these phrases are this
 repository's, made by comparing the party probatio recorded with the run's principal. For any other
 question the result is probatio's own word for the outcome (an action's word, a rating, each menu's
 word), with the chosen option's text in the means column. A reply probatio did not count as valid
 is unreadable, and a failed call, or one probatio has no record of, is error, with why in the error
-column. The other extra columns are probatio's: y (probatio v4 and ordo), and for probatio v3 the
+column. The other extra columns are probatio's: y (probatio v4), and for probatio v3 the
 measures the item counts toward, whether it met each, and the second pass's response and result.
 No reply is read again here.
 

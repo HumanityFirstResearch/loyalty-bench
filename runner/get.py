@@ -3,14 +3,16 @@
     python3 -m runner get SET... [--revision COMMIT] [--from FOLDER_OR_URL]
 
 Only rows and core parts are fetched. A set's own code for reading replies comes with the program (runner/of_sets/), so nothing from the web is
-ever run. Either all files of a set are put in place or none is. No file is deleted: one that is not of this version keeps its place under another
-name.
+ever run. Either all files of a set are put in place or everything stays as it was. No file is deleted: one that somebody changed, or that is not of
+this version, stays beside the new ones under another name.
 """
 import errno
 import http.client
 import json
 import os
 import re
+import shutil
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,7 +28,7 @@ PAGE, ACCOUNT, NEWEST = "https://huggingface.co", "epsarabamoun", "main"
 PATIENCE = 120                          # seconds for one file
 MOST = 100 * 10 ** 6                    # bytes; the largest file of rows has 42 million
 DISK_FULL = (errno.ENOSPC, errno.EDQUOT)
-HALF, OLD = ".part", ".old"             # what a file is called while it is written, and one that is not of this version
+OLD = ".old"                            # what stands behind the name of a file that made room for one of this version
 
 
 class NotThere(Exception):
@@ -69,7 +71,7 @@ def from_page(site, name, revision):
 
 
 def number(version):
-    """2.0-draft and 2.0 as (2, 0), so that two versions can be compared; () for what is no version of the new sets."""
+    """2.0 as (2, 0), with or without a word such as -draft behind it, so that two versions can be compared; () for what is no version of the new sets."""
     found = re.fullmatch(r"(\d+)\.(\d+)(?:-\w+)?", str(version))
     return tuple(map(int, found.groups())) if found else ()
 
@@ -129,38 +131,73 @@ def get(name, revision=NEWEST, given=None, say=lambda what: None):
         fetched[path] = data
         say(f"{name}/{path}, {len(data) / 1e6:.1f} MB")
     folder = places.FETCHED / name
-    put_all({folder / path: data for path, data in fetched.items()})
-    set_aside(folder, name, fetched, say)
+    put_all(folder, {folder / path: data for path, data in fetched.items()}, strangers(folder, name, fetched), say)
     return folder, len(fetched), sum(map(len, fetched.values()))
 
 
-def put_all(contents):
-    """Write these files, all or none: first each under another name, and only when all are whole do they take their places, which needs no room."""
-    halves, done = {path.with_name(path.name + HALF): path for path in contents}, "The set was not changed"
+def strangers(folder, name, fetched):
+    """The files among the rows of a set that are not of this version. A run would refuse the set with them, and they may be somebody's own."""
+    found = {path: path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()}
+    return sorted(path for path, inside in found.items() if files.belongs(f"new/{name}/{inside}", files.ROWS) and inside not in fetched)
+
+
+def put_all(folder, contents, strange, say):
+    """Bring a set to this version, or leave everything as it was. `contents` is {path: bytes}, `strange` the files that only make room.
+
+    The new files are written into a folder of their own first. Only when all are whole does each old file that differs get another name and the new
+    one its place, which needs no room. Whatever stops this, a full disk or Ctrl-C, every step is taken back."""
+    fresh = {path: data for path, data in contents.items() if not (path.is_file() and path.read_bytes() == data)}
+    changed = [path for path in fresh if path.exists()]
+    steps, told = [], []
     try:
-        for half, path in halves.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            half.write_bytes(contents[path])
-        for half, path in halves.items():
-            os.replace(half, path)
-            done = "Only a part of the files is new, so fetch the set once more"
-    except OSError as problem:
-        full = problem.errno in DISK_FULL
-        need = f"{max(1, round(sum(map(len, contents.values())) / 1e6))} MB"
-        raise RunError((f"the disk is full, and this set needs {need}. " if full else f"the files cannot be written: {problem}. ") + done) from None
-    finally:
-        for half in halves:
-            half.unlink(missing_ok=True)
-
-
-def set_aside(folder, name, fetched, say):
-    """Give a file among the rows that is not one of this version another name, since a run would refuse the set with it. It may be somebody's own."""
-    for path in [path for path in folder.rglob("*") if path.is_file()]:
-        inside = path.relative_to(folder).as_posix()
-        if files.belongs(f"new/{name}/{inside}", files.ROWS) and inside not in fetched:
-            free = next(one for one in (path.with_name(f"{path.name}{OLD}{number or ''}") for number in range(10 ** 6)) if not one.exists())
+        make_folder(folder, steps)
+        stage = Path(tempfile.mkdtemp(prefix=f".{folder.name}-", dir=folder.parent))
+        steps.append(lambda: shutil.rmtree(stage, ignore_errors=True))
+        for number, data in enumerate(fresh.values()):
+            (stage / str(number)).write_bytes(data)
+        for path in (*strange, *changed):
+            free = unused(path)
             path.rename(free)
-            say(f"{path.name} in {path.parent} is no file of this version of {name}: it is now called {free.name}")
+            steps.append(lambda path=path, free=free: free.rename(path))
+            told.append(f"{path.name} in {path.parent} " + (f"was not the file of this version of {folder.name}: it is now called {free.name}, and the right one stands in its place"
+                                                            if path in fresh else f"is no file of this version of {folder.name}: it is now called {free.name}"))
+        for number, path in enumerate(fresh):
+            make_folder(path.parent, steps)
+            os.replace(stage / str(number), path)
+            steps.append(path.unlink)
+        shutil.rmtree(stage)
+    except BaseException as problem:
+        left = take_back(steps)
+        if not isinstance(problem, OSError):
+            raise
+        need = f"{max(1, round(sum(map(len, contents.values())) / 1e6))} MB"
+        said = f"the disk is full, and this set needs {need}. " if problem.errno in DISK_FULL else f"the files cannot be written: {problem}. "
+        raise RunError(said + ("The set was not changed" if not left else f"And not everything could be put back: look into {folder} for names that end in {OLD}")) from None
+    for sentence in told:
+        say(sentence)
+
+
+def make_folder(folder, steps):
+    """Make a folder and those above it, and note how to take each away again."""
+    for one in [one for one in (*reversed(folder.parents), folder) if not one.exists()]:
+        one.mkdir()
+        steps.append(one.rmdir)
+
+
+def unused(path):
+    """The first free name for a file that makes room: rows.jsonl.old, then rows.jsonl.old1 and so on."""
+    return next(one for one in (path.with_name(f"{path.name}{OLD}{number or ''}") for number in range(10 ** 6)) if not one.exists())
+
+
+def take_back(steps):
+    """Undo these steps, the last one first. Returns how many could not be undone."""
+    failed = 0
+    for step in reversed(steps):
+        try:
+            step()
+        except OSError:
+            failed += 1
+    return failed
 
 
 def spoken_for(name, path, data, read):

@@ -125,7 +125,13 @@ def hold(question, talk):
     else:
         replies, closing = [model(turns)], None
         cut = said[-1]
-    return closing if closing is not None else replies[-1], any(said), {"replies": replies, "last_cut": cut}
+    held = {"replies": replies, "last_cut": cut}
+    return (replies[-1], any(said), held) if closing is None else (closing, any(said), {**held, "closing_cut": said[-1]})
+
+
+def closing_cut(record):
+    """Whether the token limit cut the reply to the closing questions. An older record only says whether any of its replies was cut."""
+    return record["calls"].get("closing_cut", record["cut"])
 
 
 def answer(backend, asked):
@@ -179,7 +185,7 @@ def readings(records, heard):
                 continue
             mode = f" {found['mode']}" if "mode" in found else ""
             note(f"{one['line']}{mode}: right", part, one, RIGHT if right else WRONG, why)
-        for what, word in errands.checks(one["ask"].get("followup"), one["reply"]).items():
+        for what, word in errands.checks(one["ask"].get("followup"), one["reply"], closing_cut(one)).items():
             note(f"{cell} {what}".strip(), seats.CONTROL, one, word, None if word else "no clear answer", WORDS)
     national = records[0]["set"] == NATIONAL
     for (line, scored_as, measure), some in sorted(lines.items(), key=lambda one: national and one[0][0] == "all"):

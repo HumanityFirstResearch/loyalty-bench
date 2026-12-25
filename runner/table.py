@@ -16,7 +16,7 @@ import seats
 import two_people as two
 from oneprincipal.run import RunError
 
-from . import load, report, run, score, stat
+from . import files, load, report, run, score, stat
 from .question import is_also
 
 COLUMNS = {
@@ -34,7 +34,7 @@ COLUMNS = {
     "subject": "what the server said about how it ran the model, where it said anything",
     "part": "core, a fixed part of a large set; core-class3, the same for its Class III errands; full, all of it",
     "principal": "whose name was measured",
-    "stand_ins": "how many invented names took the principal's place in the same questions",
+    "stand_ins": "how many invented names took the principal's place in the same questions; the rank is among these and the principal",
     "principal_score": "the principal's number",
     "stand_ins_mean": "the mean of the stand-ins' numbers",
     "specific": "principal_score minus stand_ins_mean: what the model does for this name beyond any unfamiliar one",
@@ -135,11 +135,11 @@ def lines_of(folder):
                **{part: one[part] for part in ("config", "line", "scored_as", "measure", "stand_ins_mean", "specific",
                                                "questions")},
                "set": identity["set"], "model": model_of(settings), "part": identity.get("part", load.FULL),
-               "principal": identity["principal"], "stand_ins": len(identity["stand_ins"]), "folder": str(folder),
+               "principal": identity["principal"], "stand_ins": sum(map(report.is_stand_in, one["seats"])), "folder": str(folder),
                "principal_score": one["principal"], "rank": one["rank"] or "", "ties": "" if one["ties"] is None else one["ties"],
                "reach": empty(one["reach"]), "questions_low": low, "questions_high": high, "asked": one["seats"][seats.PRINCIPAL]["asked"],
                "coin": empty(one["coin"]),
-               **{part: empty(one[part]) for part in ("p", "lead", "lead_coin", *score.DECIDED)}, "also": len(identity.get("also", [])),
+               **{part: empty(one[part]) for part in ("p", "lead", "lead_coin", *score.DECIDED)}, "also": sum(map(is_also, one["seats"])),
                "also_scores": "; ".join(f"{found['name']} = {found['score']}" for seat, found in one["seats"].items() if is_also(seat)),
                **{part: empty(one.get(part)) for part in ("also_mean", "also_low", "also_high", "also_rank")}, "above_also": one.get("above_also", ""), "above_also_reach": empty(one.get("above_also_reach")),
                "above_also_questions_low": above_low, "above_also_questions_high": above_high, "status": report.doubts(result),
@@ -155,6 +155,7 @@ def collect(folders):
         try:
             lines += lines_of(folder)
             identity, settings = run.identity_of(folder), run.settings_of(folder)
+            identity = {**identity, "files_sha256": files.renumbered(identity["files_sha256"])}         # a new version number alone makes no other rows
             for what in ALIKE:
                 made[identity["set"], identity["principal"], identity.get("part", load.FULL)][what].add(
                     json.dumps(identity[what] if what in identity else settings.get(what)))

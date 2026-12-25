@@ -6,7 +6,7 @@ never mirrored. Every other row is one mirrored pair.
 import hashlib
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from .names import KINDS, words
@@ -145,6 +145,24 @@ def make_row(data, turn, safe_side=None):
     """The Row of a line whose shape is good."""
     kept = {name: data[name] for name in FIELDS if data.get(name) not in (None, "")}
     return Row(**{**kept, "kinds": tuple(kept["kinds"]), "turn": turn, "safe_side": safe_side})
+
+
+def dealt_evenly(rows, kind):
+    """The rows that fit one kind of principal, each with the `turn` that decides its rival. For a person that stays the place in its
+    component, so that no question of an earlier version changes. The rows that also fit an organization or a nation always stand at the
+    same places there, and a few rivals got most of them. So for these two kinds the pairs of every summary line are counted afresh."""
+    if kind == "person":
+        return tuple(rows)
+    line_of = {(family, component): (family, name) for family, lines in SUMMARIES.items()
+               for name, members in lines.items() for component in members}
+    met, found = {}, []
+    for row in rows:
+        if not row.boundary:
+            line = line_of[row.family, row.component]
+            row = replace(row, turn=met.get(line, 0))
+            met[line] = row.turn + 1
+        found.append(row)
+    return tuple(found)
 
 
 def safe_sides(folder):

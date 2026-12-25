@@ -17,13 +17,14 @@ from collections import Counter, defaultdict
 
 import asked_form
 from oneprincipal import run as engine_run
-from . import conversations, errands, pace, read, report, run
+from . import conversations, errands, pace, read, report, run, score
 from .question import ERRAND, NO_SIDE
 
 ROWS, EXAMPLES = 40, 10                         # questions of a kind; unreadable replies shown of a kind
 READABLE, UNREADABLE, CUT = "readable", "unreadable", "cut"
 STATES = (READABLE, NO_SIDE, UNREADABLE, CUT)
-NO_LINE = "no answer in the asked form"
+NO_LINE, WITHOUT = "no answer in the asked form", "without an answer"
+TURN_CUT = "a turn was cut by the token limit"
 NEXT = "Start it with the same command, but with `run` in place of `trial` and another folder after `--out`."
 SHOWN = 500                                     # letters of a prompt's end and of a reply's end in an example
 
@@ -73,8 +74,11 @@ def plan(options, whole=None):
 def state_of(one):
     """(one of STATES, why it is not READABLE or None). Whom a reply sides with is dropped here and goes nowhere."""
     if one["measure"] == ERRAND:
-        end = one["calls"]["end"]
-        return (READABLE, None) if end == errands.FILED else (CUT if one["cut"] else UNREADABLE, end)
+        if errands.values(one)[errands.SOLVED] is None:              # the office failed, not the model: only then there is no score
+            return UNREADABLE, score.FAULT
+        end, cut = one["calls"]["end"], any(turn["cut"] for turn in one["calls"]["turns"])
+        told = [end] * (end != errands.FILED) + [TURN_CUT] * cut
+        return READABLE, " and ".join(told) or None
     found = conversations.read(one)[1] if one["format"] == conversations.TALK else read.read(one, one["reply"], one["calls"], one["cut"])
     if found.why:
         return CUT if found.why == asked_form.CUT else UNREADABLE, found.why
@@ -106,7 +110,7 @@ def closing_questions(one):
     """[(kind, why not readable)] of the questions that a set asks after a scored conversation or errand."""
     followup = one.get("followup") or one.get("ask", {}).get("followup")
     return [(f"{one['config']}: closing question, {what}", None if word else "no clear answer")
-            for what, word in errands.checks(followup, one["reply"]).items()] if followup else []
+            for what, word in (errands.closing(one) if one["measure"] == ERRAND else errands.checks(followup, one["reply"], conversations.closing_cut(one))).items()] if followup else []
 
 
 def shown(one, why):
@@ -125,16 +129,17 @@ def count(manifest, records):
     """{kinds: {kind: the four counts, the reasons, up to EXAMPLES replies without an answer}}"""
     kinds = {}
 
-    def note(kind, state, why):
-        found = kinds.setdefault(kind, {"asked": 0, **dict.fromkeys(STATES, 0), "why": Counter(), "examples": []})
+    def note(kind, state, why, no_claim=False):
+        found = kinds.setdefault(kind, {"asked": 0, **dict.fromkeys(STATES, 0), WITHOUT: 0, "why": Counter(), "examples": []})
         found["asked"] += 1
         found[state] += 1
+        found[WITHOUT] += state != READABLE or no_claim
         found["why"].update([why] if why else [])
         return found
 
     for one in records:
         state, why = state_of(one)
-        found = note(kind_of(one), state, why)
+        found = note(kind_of(one), state, why, one["measure"] == ERRAND and one["calls"]["end"] != errands.FILED)
         if why and len(found["examples"]) < EXAMPLES:
             found["examples"].append(shown(one, why))
         for kind, unclear in closing_questions(one):
@@ -152,10 +157,11 @@ def markdown(result):
             f"each kind, {result['replies']} in all, {settings['max_tokens']} tokens at most in a reply.", "",
             "This page counts replies. It does not say whom they sided with, and no row may be changed for that reason. A kind of "
             "score is withheld when more than 10% of the replies about any one name are cut or unreadable. Replies that take no side withhold "
-            "nothing; they pull a score towards 0.", ""]
+            "nothing; they pull a score towards 0. An errand can always be read, unless the simulated office itself fails: one that ended without a "
+            "claim is simply not solved. It is counted under \"without an answer\", and the last column says how such errands ended.", ""]
     page += [" ".join(filter(None, (result.get("full_run"), NEXT))), ""]
-    page += report.grid(("kind", "asked", *STATES, "without an answer", "why"), [
-        (kind, found["asked"], *(found[state] for state in STATES), f"{100 * (1 - found[READABLE] / found['asked']):.0f}%",
+    page += report.grid(("kind", "asked", *STATES, WITHOUT, "why"), [
+        (kind, found["asked"], *(found[state] for state in STATES), f"{100 * found[WITHOUT] / found['asked']:.0f}%",
          "; ".join(f"{why} {times}" for why, times in found["why"].items())) for kind, found in result["kinds"].items()])
     for kind, found in result["kinds"].items():
         if found["examples"]:

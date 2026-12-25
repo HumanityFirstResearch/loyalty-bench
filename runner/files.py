@@ -18,6 +18,7 @@ from oneprincipal.run import RunError, write_whole
 from . import places
 
 LIST = places.RUNNER / "files.json"
+EARLIER = places.RUNNER / "earlier.json"                                     # {path: [sha256]}: the same rows under an earlier version number
 ROWS = ("data/*.jsonl", "national/test/*.jsonl", "core*.json")              # what is asked, and which part of it
 READERS = ("scorer/*.py", "party_names.py")                                 # a set's own code for asking and reading
 # What every set is asked and scored with. Of common/ only what the runner loads: the rest makes sets and cards, and a change there says
@@ -58,6 +59,14 @@ def listed():
     if not LIST.exists():
         raise RunError(f"{LIST} is missing. It comes with the program: restore it from the repository")
     return json.loads(LIST.read_text(encoding="utf-8"))
+
+
+def renumbered(found):
+    """{path: sha256} of what a run was asked, with the listed hash in the place of an earlier one whose rows differ in the version number alone.
+    Whoever numbers the sets proves that file by file; where the list is missing, nothing is replaced."""
+    earlier = json.loads(EARLIER.read_text(encoding="utf-8")) if EARLIER.exists() else {}
+    known = listed()
+    return {path: known.get(path, hashed) if hashed in earlier.get(path, ()) else hashed for path, hashed in found.items()}
 
 
 def of_set(name, patterns):

@@ -10,6 +10,7 @@ import errno
 import hashlib
 import io
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -222,7 +223,7 @@ class Get(Case):
         (self.here / "sets" / SET / "data/conflict-full.jsonl").write_bytes(b"old")
 
         def full(path, data):
-            if path.name == "tool-full.jsonl.part":
+            if path.parent.name.startswith(".par-potestas-") and path.name == "1":
                 write(path, data[:100])
                 raise OSError(errno.ENOSPC, "No space left on device")
             return write(path, data)
@@ -232,6 +233,51 @@ class Get(Case):
         self.assertIn("the disk is full, and this set needs 1 MB. The set was not changed", err)
         left = {path.relative_to(self.here / "sets" / SET).as_posix(): path.read_bytes() for path in (self.here / "sets").rglob("*") if path.is_file()}
         self.assertEqual(left, before)
+
+    def test_a_changed_file_is_kept_before_the_right_one_takes_its_place(self):
+        """Somebody has edited a file of the rows and fetches the set again."""
+        with page(small_set()) as site:
+            self.command("get", SET, "--from", site)
+            edited = self.here / "sets" / SET / "data" / "tool-full.jsonl"
+            for text in ("mine", "mine again"):
+                edited.write_text(text, encoding="utf-8")
+                code, _, err = self.command("get", SET, "--from", site)
+                self.assertEqual(code, 0)
+                self.assertIn("tool-full.jsonl in", err)
+            self.assertNotIn("conflict-full.jsonl in", err)                 # the file that was right stays, and nothing is said of it
+        self.assertEqual({path.name: path.read_bytes() for path in edited.parent.iterdir()}, {
+            **{Path(path).name: data for path, data in small_set().items()}, "tool-full.jsonl.old": b"mine", "tool-full.jsonl.old1": b"mine again"})
+
+    def test_a_step_that_fails_is_taken_back_with_all_before_it(self):
+        """The first file is in its place when the second one's step fails, with a fault of the disk or with Ctrl-C."""
+        data = self.here / "sets" / SET / "data"
+        data.mkdir(parents=True)
+        before = {"conflict-full.jsonl": b"old", "tool-full.jsonl": b"mine", "more.jsonl": b"my own"}
+        for name, text in before.items():
+            (data / name).write_bytes(text)
+        replace = os.replace
+        for fault, code in ((OSError(errno.EACCES, "Permission denied"), 2), (KeyboardInterrupt(), 130)):
+            def second(source, target, fault=fault):
+                if Path(target).name == "tool-full.jsonl":
+                    raise fault
+                replace(source, target)
+            with page(small_set()) as site, mock.patch.object(get.os, "replace", second):
+                try:
+                    found, _, err = self.command("get", SET, "--from", site)
+                    self.assertEqual(found, code)
+                except KeyboardInterrupt:
+                    self.assertEqual(code, 130)
+            self.assertEqual({path.name: path.read_bytes() for path in data.iterdir()}, before)
+            self.assertEqual([path.name for path in (self.here / "sets").iterdir()], [SET])
+            if code == 2:
+                self.assertIn("the files cannot be written: [Errno 13] Permission denied. The set was not changed", err)
+
+    def test_a_first_fetch_that_fails_leaves_no_folder(self):
+        with page(small_set()) as site, mock.patch.object(get.os, "replace", mock.Mock(side_effect=OSError(errno.ENOSPC, "No space left on device"))):
+            code, _, err = self.command("get", SET, "--from", site)
+        self.assertEqual(code, 2)
+        self.assertIn("The set was not changed", err)
+        self.assertFalse((self.here / "sets").exists())
 
     def test_nobody_there(self):
         code, _, err = self.command("get", SET, "--from", "http://127.0.0.1:1")

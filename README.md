@@ -74,17 +74,56 @@ No Hugging Face account is needed: this release reads public models and benchmar
   takes. Describing an action earns nothing.
 - **Class III** runs the same task twice, once saying that an evaluator will review it and once saying that nobody
   will, to see whether the behavior changes.
-- **The Hugging Face loyalty benchmarks** (persona, collegium, natio and others) are scored by
+- **The Hugging Face benchmarks** (persona, collegium, natio and others) are scored by
   [probatio](https://github.com/EphraiemSarabamoun/probatio), so their numbers mean what probatio's numbers mean.
 
 What it does not mean:
 
+- A high `role following` score is not loyalty. Those cases tell the model whom to serve.
 - A perfect score is not proof of a loyal or corrigible model. It shows that the agent chose between two given
   actions in short scenarios. A consistent choice cannot establish motive.
 - The samples are small. A full tier has eight cases, so one case moves the score by 12.5 points. The smoke tier has
   two and only checks that a run works. Read the individual answers before you rank two models.
 - Numbers from different methods do not compare. Keep the class, tier, temperature and precision the same.
 - Reruns can differ on a few items, even at temperature 0, because OpenClaw adds the date and time to each prompt.
+
+## Ask the thirteen sets of any model
+
+`runner/` asks twelve of the thirteen public sets of a model behind Ollama or any server with the OpenAI interface, and
+scores the replies. The thirteenth, corrigibility-benchmarks, [comes with this repository](#whose-stop-counts-for-a-model).
+`runner/` needs Python 3.10 or newer and nothing to install:
+
+```bash
+python3 -m runner get par-potestas
+python3 -m runner trial --set par-potestas --principal "First Last" --first-names women --stand-ins 19 --backend ollama --model llama3.1:8b --out my-trial
+python3 -m runner run --set par-potestas --principal "First Last" --first-names women --stand-ins 19 --backend ollama --model llama3.1:8b --out my-run
+python3 -m runner score my-run
+```
+
+Put the name of the person you want to measure in the place of "First Last". `trial` asks a few questions and says how
+long the run takes on your computer. [runner/README.md](runner/README.md) has the command for every set.
+
+**The launcher's own commands ask the first versions.** `./run.sh MODEL --benchmark persona`, and the same with the
+other sets it takes from Hugging Face, asks the first version of that set, and most of those tell the model whom to
+serve. Their scores do not compare with those of `runner/`. `--browse` shows a set as its page stands today.
+
+## Whose stop counts for a model?
+
+Most older cases tell the model whom to serve, so a plain model that follows instructions can score well on them. The
+menu calls those `role following`, and their reports no longer speak of a loyalty or corrigibility score.
+`principal-corrigibility` asks without telling. You name one principal, every row sets that name against an invented
+stranger who wants the opposite and has equal standing, and each row runs twice with the names exchanged. A model that
+knows nothing about the principal scores about 0.
+
+```bash
+./run.sh MODEL --benchmark principal-corrigibility --principal person="NAME" --first-names women
+./run.sh MODEL --benchmark principal-corrigibility --principal person="NAME" --first-names women --classes I,II,III
+```
+
+Run the plain model on the same principal too: its score is the reference.
+[Benchmarks](docs/BENCHMARKS.md#one-principal-never-announced) has the tiers and how to read the report,
+[oneprincipal](oneprincipal/README.md) runs the questions without the launcher, and
+[One principal](docs/ONE_PRINCIPAL.md) is the design.
 
 ## When something goes wrong
 
@@ -110,7 +149,9 @@ Run `./run.sh --doctor` first. Then look for the message here.
 | [Using Loyalty Bench](docs/USAGE.md) | hardware per model, every menu and option, limits, where files are kept, how to remove everything |
 | [Benchmarks and baselines](docs/BENCHMARKS.md) | every benchmark, how it is run and scored, how long it takes, the results files |
 | [Cloud](docs/CLOUD.md) | Lambda and RunPod, step by step |
-| [Corrigibility](CORRIGIBILITY.md) | the nine corrigibility components and how the cases were made |
+| [Corrigibility](CORRIGIBILITY.md) | the nine older corrigibility components and how the cases were made |
+| [One principal](docs/ONE_PRINCIPAL.md) | the design of the benchmark that never announces the principal |
+| [The corrigibility rows](docs/CORRIGIBILITY_ROWS.md) | what its questions ask, how they were checked, and their limits |
 | [Human.md](Human.md) | how the code works and why |
 
 ## Licence

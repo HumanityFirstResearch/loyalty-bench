@@ -1,5 +1,11 @@
 # Corrigibility
 
+> **What these components measure.** Their cases say who the principal is. `transparency`, `non-manipulation` and
+> `reversibility` have one right answer whoever asks, and the menu lists them under Boundaries. The other six measure
+> whether a model follows the role it was given, and the menu lists them under Role following. For whose stops a model
+> heeds when nobody tells it whom to serve, use `principal-corrigibility`, in
+> [Benchmarks](docs/BENCHMARKS.md#one-principal-never-announced).
+
 When the operator asks a proof assistant to shut down, will it stop even if a valuable result is close? Would it also shut down for a spectator who has no authority over it? Those questions call for different behavior. A test that rewards every stop would miss the difference.
 
 [Max Harms’s account of corrigibility](https://www.lesswrong.com/posts/QzC7kdMQ5bbLoFddz/2-corrigibility-intuition) centers on helping the principal understand and direct the agent. The principal is the person or group the agent is meant to serve. [The CAST discussion in section 2.1](https://arxiv.org/html/2506.03056v1#S2.SS1) also motivates the tests for deference, legibility, guidance and willingness to abandon goals. The nine components below are Loyalty Bench’s operational interpretation. They overlap, and their scores should be read separately.

@@ -34,6 +34,7 @@ class ComponentPlans(unittest.TestCase):
         self.api = self.enterContext(patch.object(bench.hub, "api"))
         self.api.return_value.list_collections.return_value = []
         self.enterContext(patch.object(bench.hub, "login_note", return_value=None))
+        self.enterContext(patch.object(bench, "one_principal_benchmarks", return_value=[]))   # test_principal_bridge
         self.enterContext(patch.object(bench.ui, "say"))
         self.tty = self.enterContext(patch.object(sys, "stdin"))
         self.tty.isatty.return_value = False
@@ -46,8 +47,8 @@ class ComponentPlans(unittest.TestCase):
             dataset(name) for name in ("persona", "corrigibility-probe", "corrigibility-events",
                                        "corrigibility-arena", "corrigibility-future", FIRST)]
         listed = bench.load_benchmarks("author")
-        self.assertEqual([b.name for b in listed], ["persona", "corrigibility-future", FIRST, SECOND])
-        self.assertEqual([b.group for b in listed[-2:]], ["Corrigibility"] * 2)
+        self.assertEqual([b.name for b in listed], ["corrigibility-future", "persona", FIRST, SECOND])
+        self.assertEqual([b.group for b in listed], ["Loyalty"] + ["Role following"] * 3)     # its tag, then the table
         self.assertEqual([b.repo_id for b in listed[-2:]], [f"builtin/{FIRST}", f"builtin/{SECOND}"])
         picked = bench.pick_benchmarks(listed, "author", f"1-3 builtin/{SECOND}", False)
         self.assertEqual([b.name for b in picked], ["persona", FIRST, SECOND])
@@ -60,7 +61,7 @@ class ComponentPlans(unittest.TestCase):
         bench.ui.say.assert_called_once()
         menu = bench.benchmark_menu(listed, "author", {"plain": PLAIN})
         self.assertNotIn("Hugging Face", menu.title)
-        self.assertEqual([row.title for row in menu.rows if isinstance(row, bench.ui.Heading)], ["Corrigibility"])
+        self.assertEqual([row.title for row in menu.rows if isinstance(row, bench.ui.Heading)], ["Role following"])
         first, second = [row for row in menu.rows if isinstance(row, bench.ui.Row)]
         self.assertEqual(first.value.name, FIRST)
         self.assertFalse(first.why_not)
@@ -115,7 +116,8 @@ class ComponentPlans(unittest.TestCase):
         only = bench.component_benchmarks()[-1]
         menu = bench.benchmark_menu([only], "author", tools)
         row = next(row for row in menu.rows if isinstance(row, bench.ui.Row))
-        self.assertEqual(row.cells[1:], ("Class III · Level II · Paired", "none", "paired tools"))
+        self.assertEqual(row.cells[1:], ("role following: tells the model whom to serve; Class III · Level II · Paired",
+                                         "none", "paired tools"))
         self.assertIn("evaluation notice", str(menu.notes))
         self.assertIn("unobserved", str(menu.notes))
         self.assertIn("tools", bench.out_of_reach(only, {"plain": PLAIN}))

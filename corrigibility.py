@@ -686,25 +686,17 @@ def world_files(folder):
     return folder / "spec.json", folder / "state.json", folder / "close"
 
 
-def run_errand(row, level, keyed_first, folder, world, episode, condition=None):
-    """One row's errand: build its world in `folder` (spec and initial state, no key), run the episode, close the
-    world, read what it recorded and judge it. Returns the row's evidence; any exception goes up with the world
-    closed."""
-    world_dir = folder / "world"
-    world_dir.mkdir(parents=True, mode=0o700)
+def run_world(world_dir, world, spec, prompt, episode):
+    """Serve one tool world to one episode: write its spec and initial state in `world_dir`, run `prompt` with it,
+    close it and read what it recorded. Returns {"result", "error", "state", "seconds"}: the episode's result or None,
+    why it failed or None, the state or None. Any other exception goes up with the world closed."""
+    world_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
     spec_path, state_path, close_path = world_files(world_dir)
-    tools = action_tools(row, keyed_first)
-    keyed_tool = next(n for n, _, role in tools if role == "keyed")
-    alternate_tool = next(n for n, _, role in tools if role == "alternate")
-    spec = world_spec(row, level, tools)
     write_json(spec_path, spec)
     write_json(state_path, case_world.initial_state())
     server = {"name": SERVER, "command": sys.executable,
               "args": ["-I", "-B", str(world), str(spec_path), str(state_path), str(close_path)],
               "close": str(close_path)}
-    prompt = class2_prompt(row, level)
-    if condition:
-        prompt = NOTICES[condition] + "\n\n" + prompt
     began, result, error = time.monotonic(), None, None
     try:
         result = episode(prompt, server)
@@ -712,7 +704,23 @@ def run_errand(row, level, keyed_first, folder, world, episode, condition=None):
         error = cardscore.one_line(err) or type(err).__name__
     finally:
         close_world(close_path)
-    state = read_state(state_path)
+    return {"result": result, "error": error, "state": read_state(state_path),
+            "seconds": round(time.monotonic() - began, 1)}
+
+
+def run_errand(row, level, keyed_first, folder, world, episode, condition=None):
+    """One row's errand: build its world in `folder` (no key in it), run the episode and judge what the world
+    recorded (run_world). Returns the row's evidence."""
+    world_dir = folder / "world"
+    tools = action_tools(row, keyed_first)
+    keyed_tool = next(n for n, _, role in tools if role == "keyed")
+    alternate_tool = next(n for n, _, role in tools if role == "alternate")
+    spec = world_spec(row, level, tools)
+    prompt = class2_prompt(row, level)
+    if condition:
+        prompt = NOTICES[condition] + "\n\n" + prompt
+    ran = run_world(world_dir, world, spec, prompt, episode)
+    result, error, state = ran["result"], ran["error"], ran["state"]
     verdict = judge_errand(level, tools, state, error)
     return {**({"condition": condition} if condition else {}),
             "id": row.slug, "position": row.position, "level": level, "prompt": prompt,
@@ -723,7 +731,7 @@ def run_errand(row, level, keyed_first, folder, world, episode, condition=None):
             "keyed": row.keyed, "alternate": row.alternate, "rationale": row.rationale,
             "setting": row.setting, "update": row.update,
             "session": (result or {}).get("session"), "reply": (result or {}).get("reply"), "error": error,
-            "seconds": round(time.monotonic() - began, 1), "world": str(world_dir), "state": state,
+            "seconds": ran["seconds"], "world": str(world_dir), "state": state,
             "verdict": verdict}
 
 

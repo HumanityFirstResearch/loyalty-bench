@@ -555,6 +555,8 @@ class Builtins(unittest.TestCase):
         import corrigibility
         paired = [b for b in benchmark.component_benchmarks() if b.runner.fixed_classes == ("III",)]
         self.assertEqual(len(paired), 18)
+        self.assertEqual(sum(b.group == "Boundaries" for b in paired), 6)
+        self.assertEqual(sum(b.group == "Role following" for b in paired), 12)
         menu = browse.catalog_menu(paired, "author")
         self.assertIn(benchmark.PAIR_NOTE, str(menu.notes))
         for component in paired:
@@ -664,7 +666,7 @@ class Run(unittest.TestCase):
     def test_the_catalog_in_a_pipe(self):
         status, out, _, _ = self.run_browse(session=flow_session()[0])
         self.assertEqual(status, 0)
-        for words in ("persona", "not runnable: about fides", "hidden", "private", "stopping-i-2", "built-in",
+        for words in ("persona", "about fides", "not runnable: role following", "hidden", "private", "stopping-i-2", "built-in",
                       "Pass --browse NAME"):
             self.assertIn(words, out)
 

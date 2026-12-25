@@ -280,6 +280,19 @@ class ThisRepository(unittest.TestCase):
                 todo += [name.split(".")[0] for name in names if name.split(".")[0] in local]
         self.assertEqual({f"{module}.py" for module in seen} - set(cloud.RUNTIME_FILES), set())
 
+    def test_the_uploaded_files_can_be_imported_by_themselves(self):
+        """What test_every_imported_module_is_uploaded cannot see: the modules inside a package. A stand-in for each
+        script's imports is enough, because Python stops at the first module that is not there."""
+        with tempfile.TemporaryDirectory() as folder:
+            for name in cloud.RUNTIME_FILES:
+                (Path(folder) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(folder) / name).write_bytes((REPO / name).read_bytes())
+            ran = subprocess.run([sys.executable, "-B", "-c", "import benchmark, principal_bridge as bridge\n"
+                                  "assert [b.name for b in benchmark.one_principal_benchmarks()] == ['principal-corrigibility']\n"
+                                  "assert any(row.safe_side for row in bridge.rows.load_bank())"],
+                                 cwd=folder, capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stderr[-600:])
+
     def test_every_plugin_file_is_listed(self):
         on_disk = {path.relative_to(REPO).as_posix() for path in (REPO / "plugin").rglob("*") if path.is_file()}
         self.assertEqual(on_disk, {name for name in cloud.RUNTIME_FILES if name.startswith("plugin/")})

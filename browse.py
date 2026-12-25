@@ -629,13 +629,15 @@ def preview_blocks(prompt):
     return [("Prompt", prompt)]
 
 
-def builtin_suite():
-    """The built-in suite's module (corrigibility.py), or a BrowseError when this copy has none."""
+def builtin_suite(name=""):
+    """The module that holds a built-in benchmark's prompts (principal_bridge.py for the one-principal benchmarks,
+    corrigibility.py for the components), or a BrowseError when this copy has none."""
     try:
         import corrigibility
+        import principal_bridge
     except ImportError as err:
         raise BrowseError(f"the built-in suite is missing from this copy ({err})") from err
-    return corrigibility
+    return principal_bridge if name in principal_bridge.FAMILIES else corrigibility
 
 
 def builtin_facts(suite, name):
@@ -657,7 +659,7 @@ class BuiltinSource:
 
     def __init__(self, bench, rng, suite=None):
         self.rng = rng
-        suite = suite or builtin_suite()
+        suite = suite or builtin_suite(bench.name)
         try:
             prompts = list(suite.previews(bench.name))
         except Exception as err:  # the suite's own error, in one line
@@ -820,7 +822,7 @@ def catalog_menu(benchmarks, author):
         rows.append(ui.Heading(group))
         last_component = None
         for bench in members:
-            about = bench.runner.about
+            about = "; ".join(bench.caution() + [bench.runner.about])
             # Show the shared aim once above its variants. Keep the exact
             # command-line name visible so a sample is easy to run later.
             if bench.runner.variant:

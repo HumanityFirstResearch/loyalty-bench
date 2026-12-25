@@ -2,3 +2,7 @@
 node_modules/
 __pycache__/
 *.log
+
+# What runner/ fetches (about 230 MB for all sets) and the default place of its tables.
+/sets/
+/results/

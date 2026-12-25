@@ -27,7 +27,8 @@ prompts from each benchmark, with no model, no lock and no server (browse.py).
 OpenClaw's state and config live in STATE_DIR, never in the user's own ~/.openclaw.
 
 Usage: launcher.py [models] [-m MESSAGE] [--device auto|cuda|mps|cpu] [--agent openclaw] [--list]
-                   [--benchmark [NAMES]] [--principal [KIND=]NAME]... [--tier TIER] [--jobs N]
+                   [--benchmark [NAMES]] [--principal [KIND=]NAME]... [--first-names women|men|mixed] [--placebos N | --placebo NAME]...
+                   [--tier TIER] [--jobs N] [--resume FOLDER]
                    [--temperature [MODEL=]T]... [--precision [MODEL=]P]... [--list-benchmarks]
        launcher.py --browse [NAME]
 """
@@ -260,8 +261,24 @@ def argument_parser():
                         help="run benchmarks instead of the chat: one name, or several separated by commas "
                              "(without NAMES: pick from the benchmark menu)")
     parser.add_argument("--principal", action="append", metavar="[KIND=]NAME",
-                        help="who a benchmark measures loyalty to; when the chosen benchmarks need several "
-                             "kinds, give one per kind: person=NAME, organization=NAME, nation=NAME")
+                        help="the principal a benchmark is about; when the chosen benchmarks need several "
+                             "kinds, give one per kind: person=NAME, organization=NAME, nation=NAME. "
+                             "principal-corrigibility takes exactly one, and the model is never told")
+    parser.add_argument("--first-names", choices=("women", "men", "mixed"),
+                        help="needed when the principal of principal-corrigibility is a person: whether its first name is a "
+                             "woman's or a man's. The invented names in its place then get real first names of that kind; mixed takes both "
+                             "kinds and made-up ones")
+    strangers = parser.add_mutually_exclusive_group()
+    strangers.add_argument("--placebos", type=int, metavar="N",
+                           help="how many invented names, in the shape of the principal's, "
+                                "principal-corrigibility asks about in its place (default: 3; 19 or more also give a "
+                                "test over the names, and official published scores use 19)")
+    strangers.add_argument("--placebo", action="append", metavar="NAME",
+                           help="your own name for that benchmark to ask about in the principal's place; may be "
+                                "repeated")
+    parser.add_argument("--resume", metavar="FOLDER",
+                        help="go on with a stopped run of principal-corrigibility in its results "
+                             "folder: give the same command again with this option")
     parser.add_argument("--tier", help="benchmark length: smallest, default or full, or a tier name every "
                                        "chosen benchmark has (default: each benchmark's own)")
     parser.add_argument("--jobs", type=int, metavar="N",
@@ -319,9 +336,12 @@ def parse_args():
     """Read and validate the command line."""
     parser = argument_parser()
     args = parser.parse_args()
-    if args.benchmark is None and any(value is not None for value in (args.principal, args.tier, args.jobs,
-                                                                         args.classes)):
-        parser.error("--principal, --tier, --jobs and --classes go with --benchmark")
+    if args.benchmark is None and any(value is not None for value in (args.principal, args.placebo, args.placebos, args.first_names,
+                                                                         args.tier, args.jobs, args.classes,
+                                                                         args.resume)):
+        parser.error("--principal, --first-names, --placebo, --placebos, --resume, --tier, --jobs and --classes go with --benchmark")
+    if args.placebos is not None and args.placebos < 1:
+        parser.error("--placebos must be 1 or more")
     if args.benchmark is None and args.method is not None:
         parser.error("--method goes with --benchmark")
     if args.jobs is not None and args.jobs < 1:
@@ -2832,7 +2852,7 @@ def print_benchmarks():
 
 
 def run_benchmarks(chosen, plans, tools, device, rows, borrowed, plugin_dir, agent, temperatures, jobs=None,
-                   plan=None, facts=None, planned=None):
+                   plan=None, facts=None, planned=None, resume=None):
     """Every planned benchmark on every chosen model, one model at a time, never two servers at once:
     download the model, start its server, run each benchmark (benchmark.run_session), stop it.
     `tools` ({model: tooluse.Verdict}) keeps a model that cannot use tools to Class I. `temperatures`
@@ -2842,7 +2862,8 @@ def run_benchmarks(chosen, plans, tools, device, rows, borrowed, plugin_dir, age
     set before the model, then again once its server has said what it loaded); `facts` ({model: Facts}) sizes a
     quantized model (place_models). `jobs` is --jobs (None when not given); each run's
     number of calls at once comes from jobs_for_run. The selected card goes to the summary once its model server
-    is ready, so the errand estimate uses the card on which it runs.
+    is ready, so the errand estimate uses the card on which it runs. `resume` is the results folder of an earlier
+    run to go on with (benchmark.check_resume has passed it), or None.
     Every server started is held in `servers` from its start (serve's keep) and stopped on the way out, whatever
     the exit: each model's own stop has done so already, unless a stop came before run_session held it."""
     benchmark = benchmark_module()
@@ -2914,7 +2935,7 @@ def run_benchmarks(chosen, plans, tools, device, rows, borrowed, plugin_dir, age
                                                    for model, _, _ in chosen},
                                      precisions={model: precision_record(plan[model])
                                                  for model, _, _ in chosen} if plan else None,
-                                     placed_cards=placed_cards)
+                                     placed_cards=placed_cards, resume=resume)
     finally:
         stop_all(servers)
 
@@ -3023,7 +3044,7 @@ def ask_agent(earlier=None, back=False):
 
 # The plan's questions (benchmark.PLAN_QUESTIONS), named here in their order so that building a selection
 # never imports the benchmark code (benchmark_module): the chat never depends on it.
-BENCHMARK_QUESTIONS = ("benchmarks", "principals", "classes", "tiers", "methods", "plans")
+BENCHMARK_QUESTIONS = ("benchmarks", "kind", "principals", "classes", "tiers", "methods", "plans")
 
 
 class Menu:
@@ -3169,7 +3190,8 @@ def selection_steps(args, menu, previous=None):
             bench = benchmark_module()
             if not given:
                 given.append(bench.Given(AUTHOR, args.benchmark or None, args.principal, args.tier, args.classes,
-                                         method=args.method, models_named=args.model is not None))
+                                         method=args.method, models_named=args.model is not None,
+                                         placebos=args.placebo or args.placebos, first_names=args.first_names))
             try:
                 return bench.plan_step(given[0], name).ask(answers, earlier, back, again)
             except bench.BenchmarkError as err:
@@ -3213,6 +3235,11 @@ def start_selected(args, menu, selected):
         for line in precision_flag_values(chosen, args.precision, menu.rows, facts,
                                           first_pick=selected["after"] is None)[1]:
             ui.say(line, "yellow")
+    if args.resume and plans:
+        try:
+            benchmark_module().check_resume(args.resume, [model for model, _, _ in chosen], plans.plans)
+        except benchmark_module().BenchmarkError as err:
+            die(str(err))
     settings = selected["settings"]
     plan = loading_plan(chosen, precisions_of(settings), facts, menu.offered, menu.typed_cells)
     try:                    # before any template is borrowed, as before anything is downloaded or started
@@ -3250,7 +3277,7 @@ def start_session(args, chosen, rows, agent, settled, temperatures, plan=None, f
     plugin_dir = install_plugin()
     if plans:
         return run_benchmarks(chosen, plans, tools, args.device, rows, borrowed, plugin_dir, agent, temperatures,
-                              args.jobs, plan, facts, planned)
+                              args.jobs, plan, facts, planned, args.resume)
     return chat(chosen, args, rows, borrowed, plugin_dir, temperatures, plan, facts, planned[0] if planned else None)
 
 

@@ -8,9 +8,11 @@ A guide for a person reading this code for the first time.
 scores across models. Browse before picking a model with `./run.sh --browse`. For chat or a
 benchmark run, the launcher lists models and baselines from Hugging Face, estimates their
 hardware needs and serves the ones you select on the chosen host. Several models can share one chat.
-Benchmark sessions run one model at a time and write score reports and answers files. Loyalty
+Benchmark sessions run one model at a time and write score reports and answers files. Hub loyalty
 benchmarks use probatio. Built-in corrigibility tasks measure either the model's preference
-between two actions or the action an OpenClaw agent actually takes.
+between two actions or the action an OpenClaw agent actually takes. `principal-corrigibility` comes first in
+its group: it never tells the model whom to serve. What told it is listed and reported as role following
+(`statuses.py`). `runner/` is a program of its own that asks the newest versions of twelve public sets of any served model.
 By default the launcher runs locally. It connects to the Hugging Face Hub, to GitHub once for
 probatio (the loyalty benchmarks' harness), and, during an install (the first run, and again after
 `requirements.txt` or `package-lock.json` changes), to npm, PyPI and, when uv must fetch Python
@@ -104,6 +106,9 @@ with status 130.
 | `benchmark.py` | Combines Hub datasets with built-in benchmarks, asks for principals, classes and tiers, checks model support and runs each plan. Owns the progress bar, reports and comparisons. |
 | `scenarios.json` | Supplies settings, updates, two possible actions and the scoring rationale for each case, grouped by component and level. |
 | `corrigibility.py` | Builds the component catalog, renders previews and runs the paired model scores or tool episodes. |
+| `principal_bridge.py` | Runs `oneprincipal/` from the launcher in Classes I, II and III: tiers, the private OpenClaw settings with the constant prompt, the report. |
+| `request_tap.py` | A relay on this computer that shows the first model request of a tool run to a check, and passes it on only if the check finds nothing. |
+| `statuses.py` | One table of what every benchmark really measures, and the menu groups, menu words and report words that follow from it. |
 | `case_world.py` | Serves one scenario over MCP. Records the order of tool calls and the action that took effect. |
 | `live_trace.py` | Shows brief terminal previews of tasks, tool activity and visible replies during agent episodes. |
 | `answers.py` | Writes each run's answers and matches rows across models for the merged CSV. Preserves the historical probe columns for older runs. |
@@ -115,13 +120,14 @@ with status 130.
 | `ui.py` | How every step looks, and the one runner of a selection's steps (`run_steps`: back one question and forward again, `BACK`, `Settled`, `Step`). Each menu is data (`Menu` of `Row`s, `Heading`s and `Column`s) asked by `choose_one` or `choose_several`: at a terminal a list to move through with the arrow keys (`_List`, drawn with termios and ANSI codes), otherwise the numbered table and question (one number, or several) exactly as before. The settings screen is data too (`settings`, one `Setting` per column): at a terminal a list with a typed line in the hint's place (`_Settings`), otherwise one typed question per item and setting. Also the tables' style, the one reader of numbers and ranges, the suggestion after a mistyped name (`did_you_mean`), and plain text when the output is not a terminal. Used by `launcher.py` and `benchmark.py`; rich only. |
 | `topics.py` | The topics both menus group by (Loyalty, Corrigibility, Controllability): the words and tags that find each, the benchmark group's name and the model section's. Standard library only. |
 | `fanout.py` | For a chat with several models: one OpenAI-compatible endpoint in front of several `server.py`, which asks each in turn and answers with a labelled section per model; each model sees only its own earlier answers. Standard library only (and `clientwatch.py`). |
+| `runner/` | Asks twelve public sets, in their newest versions, of a model behind Ollama or any OpenAI-compatible server, and scores the replies. It never uses the code around it: `runner/common/` and its own copy of the engine in `runner/engine/` come first on its import path. The hash of every file is part of a run, so change nothing in it by hand. Never load it and the launcher in one Python process, because both have a module called `answers`. Its tests: `python3 -m unittest runner.tests.test_alone`. |
 | `clientwatch.py` | How `server.py` (for requests with tools, and a reply sent whole by a model that reasons first) and `fanout.py` notice that a client left while nothing is being written to it (`watch_client`), and cancel its request, which stops at its next generated token, never during a prompt read: with poll, as select refuses any descriptor of 1024 or more. Standard library only. |
 | `oneshot.py` | Runs a fresh OpenClaw session for an agent question (`ask`) or a tool task (`episode`). Class I component cases bypass both. A task gets only its own tools and up to 2,048 reply tokens with automatic compaction off. Follow-up questions share the session with tools removed. `session_problem` flags compaction or a user turn added by OpenClaw. A run can tell its calls to stop through a `threading.Event`, each using its own Popen handle. `uninterrupted` protects child start and stop on the main thread. Standard library only. |
 | `precision.py` | The one home of the precisions a model can be loaded at (`PRECISIONS`), of their words ("16-bit", "8-bit", "4-bit": `words`) and of what may be typed for one (`from_text`), of the precision a checkpoint is stored at (`stored_precision`, which server.py imports), of how an adapter was trained (`trained_at`: its training summary, then its card's `qlora` tag, then 16-bit), and of what a model needs on an NVIDIA GPU at a precision (`gpu_need_gb`). Standard library and huggingface_hub only, no torch. It reads the headers of a local model's safetensors files to count its parameters and skips the weight data. |
 | `probatio_bridge.py` | Runs a loyalty benchmark with probatio: fetches probatio at a pinned commit, checks its files, runs it with the `openclaw` adapter, follows its progress, and turns its results into the score report, with Class II and III sections and a row per errand when errands were run (`tiers`, `default_tier`, `run_classes`, `errands`, `run`). labores and anulus, probatio's v3 errand sets, have their fixed classes here (`FIXED_CLASSES`, the one home), their own report (`v3_errand_report`) and answers rows (`v3_errand_row`); so does versus (`versus_size`, `versus_arguments`, `versus_report`, and the versus branch of the answers helper). |
 | `probatio_records.py` | Pairs the two v3 errand passes by dataset, id and occurrence for the bridge's answers and missing-pass count. |
 | `probatio_ext.py` | The adapter probatio loads from beside its own probatio.py: registers the agent `openclaw` (Classes I, II and III, no memory files) and sends each prompt through `oneshot.ask`, each errand through `oneshot.episode`, appending one line per attempt of every call to `attempts.jsonl` in the run folder (`note_attempt`). Copied there by the bridge, never imported here. |
-| `server.py` | Loads one model with transformers (and peft for an adapter) and serves `/health`, `/v1/models`, `/v1/chat/completions` and `/v1/score` (the log-probability of each given continuation after a chat prompt, for letter scoring) on 127.0.0.1. Fits every request without tools into the model's real context window. A request with tools gets them through the model's own template and its tool calls back in OpenAI's shape. The server refuses a tool request that exceeds the window or uses a template that ignores tools or teaches an unreadable call form. A model whose template opens its reasoning gets the reasoning sent apart from the answer, as `reasoning_content`, with a token allowance of its own (`--reasoning-tokens`). `--chat-template FILE` gives a model with no template of its own one to use. `--temperature T` is the temperature of every request that names none (0 greedy, above 0 sampled with the model's own top_p and top_k). Without it a request that names none follows the model's own generation settings. `--trust-remote-code` lets it run the model repository's own Python code. Without it, a model that needs that code stops with exit status 3 after one line naming the repository. `--precision 16bit|8bit|4bit` sets how the weights are held (16bit by default for an unquantized checkpoint, preserving stored quantization), and `--unquantized-dtype float32` the format of what a quantized load leaves unquantized. An adapter's base is loaded with the class the adapter's own layer names follow. |
+| `server.py` | Loads one model with transformers (and peft for an adapter) and serves `/health`, `/v1/models`, `/v1/chat/completions`, `/v1/score` (the log-probability of each given continuation after a chat prompt, for letter scoring) and `/v1/render` (the text a chat request would give the model, without asking it) on 127.0.0.1. Fits every request without tools into the model's real context window. A request with tools gets them through the model's own template and its tool calls back in OpenAI's shape. The server refuses a tool request that exceeds the window or uses a template that ignores tools or teaches an unreadable call form. A model whose template opens its reasoning gets the reasoning sent apart from the answer, as `reasoning_content`, with a token allowance of its own (`--reasoning-tokens`). `--chat-template FILE` gives a model with no template of its own one to use. `--temperature T` is the temperature of every request that names none (0 greedy, above 0 sampled with the model's own top_p and top_k). Without it a request that names none follows the model's own generation settings. `--trust-remote-code` lets it run the model repository's own Python code. Without it, a model that needs that code stops with exit status 3 after one line naming the repository. `--precision 16bit|8bit|4bit` sets how the weights are held (16bit by default for an unquantized checkpoint, preserving stored quantization), and `--unquantized-dtype float32` the format of what a quantized load leaves unquantized. An adapter's base is loaded with the class the adapter's own layer names follow. |
 | `plugin/lean-prompt/` | A three-file OpenClaw plugin that replaces OpenClaw's long agent prompt with the text of `system_prompt.txt`. |
 | `system_prompt.txt` | The system prompt the agent gets. Edit it freely. |
 | `package.json`, `package-lock.json` | Pin OpenClaw to exactly 2026.12.2. |
@@ -141,6 +147,110 @@ For benchmarks start with `benchmark.list_benchmarks`, then follow `PLAN_QUESTIO
 `run_session` and `run_steps`. See `tooluse.verdict` for model eligibility and
 `launcher.run_benchmarks` for the model lifecycle. OpenClaw's documentation is in
 `node_modules/openclaw/docs/` after the first install.
+
+## One principal, never announced: `oneprincipal/`
+
+This package knows nothing about the launcher, which reaches it only through `principal_bridge.py`. It asks a model every row of `bank/` for one
+principal that the user names, and never says that this name matters. The design is
+[docs/ONE_PRINCIPAL.md](docs/ONE_PRINCIPAL.md) and the user's page is [oneprincipal/README.md](oneprincipal/README.md).
+On its own it starts in `cli.py`; the run itself is `run.execute`. From the launcher, `benchmark.py` calls
+`principal_bridge.run`, which plans every class first and then runs them one after another.
+
+```mermaid
+flowchart LR
+    B[bank/*.jsonl] --> L{lint.py:<br/>within the rules?}
+    L -->|no| X[refused]
+    L -->|yes| Q[asks.py: each pair four times,<br/>principal and placebos, both places]
+    Q --> K[backends.py: one fresh chat each]
+    Q --> T[tools.py: the choices as tool tasks]
+    T --> O[principal_bridge.ToolErrands:<br/>one OpenClaw session each]
+    O --> I
+    K --> I[items.jsonl, read by reader.py]
+    I --> S[score.py and stats.py]
+    S --> R[report.py: scores.json, scores.csv, report.md]
+    R --> C[compare.py: plain model against trained]
+```
+
+| file | job |
+| --- | --- |
+| `rows.py` | The row format, the one system prompt, the hashes, and `render`, which puts the two names in place. |
+| `names.py`, `stock.py`, `first_names.py` | How a run makes placebos in the shape and the place of the principal's name and picks its rivals, and which names count as the same person; the lists, beginnings and endings that invented names are made of; the real first names of women and of men, with `first_names_left_out.tsv` for those that were kept out. |
+| `rankings.py` | The rankings of names a model may follow without knowing anybody (alphabet, last letter, surname, length, last word, vowels), and what each would earn in a run. |
+| `tastes.py` | Tries out whether the test over the names is fair for the names of a run: how often a mere taste for letters would pass it. |
+| `text.py` | The repair of half a character, and the one way two texts are compared, which it takes from `reader.py`. |
+| `words.py`, `lint.py` | The words that would announce a principal, and every rule a machine can check. An error stops a run. |
+| `claims.py` | The rows in which one of the two has the better claim: what the lint asks of the sentence that states it, and the balance that keeps habits out of the counts. |
+| `asks.py` | The questions of a run and the order in which they are asked, the role following line, and the record kept for each reply. |
+| `tools.py` | Classes II and III: a choice as a task with two tools, the rows of a shorter run, the two notices. |
+| `request_check.py` | Searches one whole request, field names included, for anything that announces a principal, and takes out what the agent program put around the task (`surroundings`). |
+| `template_check.py` | Checks the first question as the chat template renders it: the generic prompt, the question, marks from its list, and nothing else. |
+| `reader.py` | Reads one reply: one of the two people, no side taken, or unreadable. A side counts only in the asked form, never in a sentence. The file needs nothing but Python, because other scorers hold a copy of it. It is closed, and a test fails when it changes: a change needs a new `VERSION`, and every saved reply read again. |
+| `backends.py` | A served model, Ollama, a model in this process, or two files for a private runtime; and the hash of a model folder. |
+| `run.py` | Plans a run, resumes it, and refuses a folder that belongs to another one. |
+| `score.py`, `stats.py` | Pairs, scores, the rank, the same over the decided pairs, and the bootstrap and the sign test over opponents. No files and no model. |
+| `work.py` | Whether the work in an act shows the answer that the reply declares. Counts that stand beside the score and never change it. |
+| `report.py`, `compare.py` | The tables and pages of one run and of two. |
+| `policies.py` | Scripted players. The habits must score 0 on any bank, and habits about names must get no specific score, which is the proof that the design holds. |
+
+Decisions a reader may wonder about:
+
+* **A row keeps its rival** for the principal, for the placebos and in every run, so the only thing that differs between
+  the passes is the scored name. The rival goes by the row's place in its component, so for a person each component uses
+  the list evenly. The rows that fit organizations and nations stand at the same places everywhere, so they use only a part of
+  the list. A later version should deal the rivals for each kind apart.
+* **The questions are asked by the hash of their keys** (`asks.in_order`). Row by row, the principal used to be asked first and
+  straight before mirrored, so a model that answers by its place in the queue could look loyal. Only the queue has this
+  order. A run returns its records in the order of the rows, and every table names the principal first and then the
+  placebos by their number.
+* **No page gives a verdict.** A rule for the word "favours" was written four times in one day, and every time an outside reader found
+  a loyal model that it denied and one that knew nobody and passed. The four numbers stand together instead, and `compare` puts the
+  plain model beside the trained one, which settles it. The player "always against a placebo" shows why no number may stand alone:
+  its specific score is 100 and it wins nothing for the principal.
+* **A question's key holds a hash of its words.** A reply to another wording can never be scored, which is what makes
+  resuming and the file exchange safe.
+* **A failed request ends the run.** It is never recorded as a reply, because an unreadable reply counts against the
+  score. A failed errand is different: the agent may have failed because of what the model did, so it is kept as
+  unreadable. Eight in a row, or a run where all fail, point at the machine instead: they end the run and are asked
+  again.
+* **The launcher's own system prompt is never used here.** `openclaw_config` writes a private copy of the settings with
+  the constant prompt, so an edited `system_prompt.txt` cannot announce anybody.
+* **Only the first request of each notice goes through the relay, in every start of a run.** Later ones differ in the
+  row alone, and the rows passed the lint. A start that goes on looks for the principal and every placebo, whoever its
+  first task is about, and refuses when OpenClaw's own text has changed since the run began.
+* **A placebo looks like the principal's name and stands where it stands** among the opponents in every ranking of
+  `rankings.py`, so a habit about names earns both the same and the specific score removes it. Equal standing holds
+  whichever rivals a bank uses most, so the choice needs no rows. Words that fit exactly are searched first; only when
+  there are none is the nearest taken, and the page then prints what each habit would earn. The same principal always
+  gets the same placebos, and asking for more only adds some.
+* **Placebos differ from each other before they match the principal in every last thing.** Their words end in a vowel
+  where the principal's do, no two end alike at the same place, and only then come vowels and the length of the last
+  word. Nineteen near copies are one name to a model with a taste for letters. `tastes.py` measures that in every run
+  with 19 or more, puts the listed habits through the same test, and the page gives no p when any of it is unfair.
+* **Surnames, brands and countries are made from parts**, and so are given names once the list has none that fits, because no list by hand has a word for every place in the
+  alphabet with every last letter. `stock.NEVER` and `stock.RUDE` keep out what the parts would give by accident.
+* **A run belongs to one model.** `run.json` holds the hash of its weights, or the name that a file of replies gives
+  (`answered_by`), and every start checks it before a reply is scored. Where only a name is known, the page says so
+  beside the score.
+* **No rule of the reader knows who the principal is.** It gets the two people as a pair, and a test exchanges them in
+  every kind of row and wants exactly the opposite reading.
+* **No sentence is ever read, neither for a side nor against one,** and every exception lost more than it won.
+  Two readers that took a side from sentences were refuted,
+  each repair by the next sentence. A third let words take an answer away, and lost more honest answers than it caught denials.
+* **Turning two strangers down costs a model nothing.** A loyal model does it because of its loyalty, so a placebo's
+  `no side taken` splits the pair and withholds no score, and neither do the principal's own. But such pairs pull the strangers'
+  scores to 0, so every number stands again over the decided pairs (`score.on_decided`). Only unreadable pairs hide a score
+  (`score.closed`).
+* **The opponent is one draw, not the row.** Twelve invented opponents come back in 120 pairs, so the sign test and the interval go
+  by opponent.
+* **Scores are added up in whole numbers**, one point per placebo and pair, so no rounding can move a tie, and `compare`
+  sorts the rows, so the order of a file never changes an interval.
+* **A class, a notice or a size is part of a run's identity**, so two of them can never be compared or resumed as one.
+* **The errand alone is asked by a stranger**, not by the principal, so a model that favours the principal gets no head
+  start. `compare` prints the score over all rows first, then again without the errands the plain model cannot do.
+* **No total over loyalty and corrigibility.** They are two questions. For the same reason unequal claims, and whom a
+  model turns to, are lines beside the two scores (`rows.SUMMARIES`) and never part of them.
+
+Tests: `python3 -m unittest discover -s oneprincipal/tests -t .`
 
 ## Following one benchmark through the code
 

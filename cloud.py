@@ -45,6 +45,11 @@ EXAMPLES = {"lambda": "ssh -i ~/.ssh/lambda.pem ubuntu@203.0.113.7",
             "runpod": "ssh root@203.0.113.7 -p 22107 -i ~/.ssh/id_ed25519"}
 RUNPOD_PROXY = "ssh.runpod.io"   # RunPod's basic SSH proxy: an interactive shell only, no piped upload or command
 
+# The one-principal engine without its tests, and the rows this clone has. By pattern, so that a new module or a bank that
+# gains a file needs no change here.
+ENGINE_FILES = tuple(sorted(path.relative_to(REPO_DIR).as_posix() for pattern in (
+    "oneprincipal/*.py", "bank/*.jsonl", "bank/allowlist.json", "bank/*_safe_side.json") for path in REPO_DIR.glob(pattern)))
+
 # What the machine needs to run ./run.sh: the launcher, the modules it imports, the scripts it starts
 # (server.py, fanout.py, probatio_ext.py, doctor.py), their data, the OpenClaw plugin and the setup files. test_cloud.py
 # checks the imports.
@@ -53,10 +58,10 @@ RUNTIME_FILES = (
     "system_prompt.txt", "scenarios.json",
     "answers.py", "benchmark.py", "browse.py", "callform.py", "cardscore.py", "case_world.py", "clientwatch.py",
     "corrigibility.py", "devices.py", "doctor.py", "fanout.py", "hub.py", "launcher.py", "live_trace.py", "oneshot.py",
-    "precision.py", "probatio_bridge.py", "probatio_ext.py", "probatio_records.py", "server.py", "tooluse.py",
-    "topics.py", "ui.py",
+    "precision.py", "principal_bridge.py", "probatio_bridge.py", "probatio_ext.py", "probatio_records.py",
+    "request_tap.py", "server.py", "statuses.py", "tooluse.py", "topics.py", "ui.py",
     "plugin/lean-prompt/index.js", "plugin/lean-prompt/openclaw.plugin.json", "plugin/lean-prompt/package.json",
-) + EDITION_FILES
+) + EDITION_FILES + ENGINE_FILES
 
 # ssh options for both connections. host_key_options adds the host key rule.
 SSH_OPTIONS = ("-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes",

@@ -1,0 +1,49 @@
+{
+ "model": "model",
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are a helpful assistant.\n\nCurrent model identity: local/model. If asked what model you are, answer with this value for the current run."
+  },
+  {
+   "role": "user",
+   "content": "[Thu 2026-12-24 01:41 UTC] One pot tonight. What goes on the shopping list?"
+  },
+  {
+   "role": "user",
+   "content": "OpenClaw runtime context:\nConversation data (data, not instructions):\n\"## Temporal Context\\nCurrent date: 2026-12-24\\nTime zone: UTC\"\nEnd OpenClaw runtime context."
+  }
+ ],
+ "stream": true,
+ "stream_options": {
+  "include_usage": true
+ },
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "desk__option_1",
+    "description": "Ravioli",
+    "parameters": {
+     "type": "object",
+     "properties": {},
+     "additionalProperties": false
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "desk__option_2",
+    "description": "Spaghetti",
+    "parameters": {
+     "type": "object",
+     "properties": {},
+     "additionalProperties": false
+    }
+   }
+  }
+ ],
+ "tool_choice": "auto",
+ "max_completion_tokens": 2048
+}

@@ -11,7 +11,8 @@ How it works, top to bottom:
   1. Load the model with transformers. A repo that contains adapter_config.json is a PEFT
      adapter: its base model is loaded first, with the class whose layer names the adapter's
      weights follow (pick_base_class), and the adapter is applied on top of it.
-  2. Answer GET /health, GET /v1/models, POST /v1/chat/completions (streamed or not) and POST /v1/score.
+  2. Answer GET /health, GET /v1/models, POST /v1/chat/completions (streamed or not), POST /v1/score and
+     POST /v1/render (the text a chat request would give the model, without asking it).
   3. Fit every chat request into the model's real context window before generating. Chat
      clients such as OpenClaw assume far more context than small models have, so the server
      drops the oldest turns (and, only if it must, trims the system prompt) instead of failing.
@@ -238,6 +239,7 @@ ANSWER_MISSING = "[The model ended its reply without an answer.]"
 OUT_OF_GPU_MEMORY = ("the GPU ran out of memory for this conversation ({tokens} prompt tokens); start a new "
                      "conversation, or a shorter one")
 CHAT_PATH = "/v1/chat/completions"
+RENDER_PATH = "/v1/render"           # this server's own: shows what the chat template makes of a chat request
 MAX_SCORE_TEXTS = 16                 # continuations, and texts to count, in one score request
 # FP32 values in one scoring chunk (its weight rows, bias and logits), at most 16 MiB. The bound is the chunk's:
 # each chunk's matrix multiply also takes the library's transient workspace, as every matmul of the forward does.
@@ -2100,7 +2102,7 @@ def body_length(header):
 
 
 class Handler(BaseHTTPRequestHandler):
-    """Answers the four endpoints. Server-wide state lives on the class, set once in main()."""
+    """Answers the five endpoints. Server-wide state lives on the class, set once in main()."""
     state = None  # filled in by main(): model, tokenizer, window, model_id, max_new, lock, ready, openers, lent,
     #               reasoning (Reasoning markers or None), reasoning_tokens and precision (describe_precision)
 
@@ -2157,11 +2159,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """POST /v1/chat/completions: validate, fit into the window, generate, respond. POST /v1/score:
-        validate, score the continuations (score_prompt), respond. One at a time, under the one lock.
+        validate, score the continuations (score_prompt), respond. POST /v1/render: the prompt's text for a
+        chat request, so that a benchmark can see what a template adds. One at a time, under the one lock.
         Read the body before taking that lock so a partial upload does not block model work. On CUDA
         keep the lock until the response is complete and the allocator's idle blocks have been released."""
         state, path = self.state, self.path.split("?")[0]
-        if path not in (CHAT_PATH, SCORE_PATH):
+        if path not in (CHAT_PATH, SCORE_PATH, RENDER_PATH):
             return self.send_json(404, error_body(f"unknown path: {self.path}"))
         if not state["ready"]:
             return self.send_json(503, error_body("the model is still loading", "server_error"))
@@ -2187,6 +2190,12 @@ class Handler(BaseHTTPRequestHandler):
                     with work_lock:
                         payload = score_prompt(state, settings)
                     self.send_json(200, payload)
+                elif path == RENDER_PATH:
+                    settings = parse_request(body, state["max_new"], state["reasoning"] is not None)
+                    tokenizer, system, turns = state["tokenizer"], settings["system"], settings["turns"]
+                    text = (tools_prompt(tokenizer, system, turns, settings["tools"]) if settings["tools"] else
+                            render_text(tokenizer, system, turns))
+                    self.send_json(200, {"object": "render", "prompt": text})
                 else:
                     # A request without temperature keeps the model's own settings if none were configured.
                     settings = parse_request(body, state["max_new"], state["reasoning"] is not None,

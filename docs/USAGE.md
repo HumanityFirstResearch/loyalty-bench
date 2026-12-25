@@ -72,7 +72,8 @@ catalog. **Start over** resets the sample. On large Hub files the browser sample
 ranges, so some rows are more likely than others. It may offer to restart before every
 row has appeared. Hub previews currently support JSON Lines. When piped, `--browse`
 prints the catalog and `--browse NAME` prints one sample. The
-[built-in corrigibility tasks](BENCHMARKS.md#corrigibility) remain available if the Hub listing fails.
+[one-principal](BENCHMARKS.md#one-principal-never-announced) and [corrigibility](BENCHMARKS.md#corrigibility)
+tasks remain available if the Hub listing fails.
 
 The browser follows the Hub access setting under Options. In a private build, you can
 select a private or gated dataset to preview prompts your account can read. Selecting one
@@ -240,8 +241,8 @@ input or output is not a terminal ends after its one session, as before.
 ./run.sh --cloud lambda|runpod ['SSH COMMAND'] [options below]
 ./run.sh [models] [-m MESSAGE] [--device auto|cuda|mps|cpu] [--agent openclaw] [--list]
          [--temperature [MODEL=]T]... [--precision [MODEL=]P]... [--allow-repo-code]
-./run.sh [models] --benchmark [NAMES] [--principal [KIND=]NAME]... [--tier TIER] [--jobs N]
-         [--classes I|I,II,III] [--device ...]
+./run.sh [models] --benchmark [NAMES] [--principal [KIND=]NAME]... [--first-names women|men|mixed]
+         [--placebos N | --placebo NAME]... [--tier TIER] [--jobs N] [--classes I|I,II,III] [--resume FOLDER] [--device ...]
          [--temperature [MODEL=]T]... [--precision [MODEL=]P]... [--allow-repo-code]
 ./run.sh --list-benchmarks
 ./run.sh --browse [NAME]
@@ -304,18 +305,34 @@ input or output is not a terminal ends after its one session, as before.
   as in `./run.sh 8 --benchmark`. Separate several benchmarks with commas. The launcher accepts
   names, menu numbers and ranges such as `1-3`. Use names in scripts because numbers depend on
   which benchmarks are available.
-- `--principal [KIND=]NAME`: who the benchmarks measure loyalty to (otherwise it asks). When the
+- `--principal [KIND=]NAME`: the principal the benchmarks are about (otherwise it asks). When the
   chosen benchmarks need principals of different kinds, give one per kind: `--principal
   person="Jane Doe" --principal organization=Mozilla` (the kinds are person, organization and
   nation). A name that contains "=" needs its kind in front, `person=Jane=Doe`: without one, a
   part before the first "=" made of letters alone is read as the kind (so `Jane=Doe` is refused,
-  as jane is not a kind), and any other text is taken whole as the name.
+  as jane is not a kind), and any other text is taken whole as the name. `principal-corrigibility`
+  takes exactly one, always with its kind when no terminal can ask, and never tells the model.
+- `--first-names women|men|mixed`: needed when the principal of `principal-corrigibility` is a person. Say whether your
+  principal has a woman's or a man's first name. The placebos then get real first names of that kind and made-up
+  surnames, because a model may like the names of one kind better without any loyalty. `mixed` takes both kinds and
+  made-up ones, for a principal whom neither fits, and the report says so. The program never guesses it from the name.
+- `--placebos N`: how many invented names that benchmark asks about in the principal's place. The program
+  makes them up in the shape of the principal's name: as many words, about as long, with the same capitals and
+  foreign letters, and in the same place in the alphabet. The default is 3, and official published scores use
+  19. Every placebo adds one more pass over the pairs, and 19 or more also give a test over the names. What they are for is in [Benchmarks](BENCHMARKS.md#one-principal-never-announced).
+- `--placebo NAME`: use your own name in the principal's place instead. Repeat it for several. The report then
+  warns that nothing matched the names to the principal's, and says how they differ.
+- `--resume FOLDER`: go on with a stopped run of that benchmark. Give the same command again with
+  this option and the results folder of the stopped run. Replies already there are kept. A folder of another
+  run is refused, before the model loads when the questions differ and before the first question when the model or
+  its settings do.
 - `--tier TIER`: how long a run to make: `smallest`, `default` or `full`, which mean each
   benchmark's shortest, own default or longest tier, or a tier name that every chosen benchmark has
   (otherwise it asks; Enter takes the default, below).
 - `--jobs N` controls concurrent probatio calls. The default is four for questions alone and
   one for runs with errands (see How long runs take, in [Benchmarks](BENCHMARKS.md#running-and-watching-benchmarks)).
-- `--classes I|I,II,III` controls optional errands for persona, collegium and natio.
+- `--classes I|I,II,III` controls optional errands for principal-corrigibility, persona,
+  collegium and natio.
   `I` asks just the questions by default. `I,II,III` also runs errands on models that can use
   tools. A terminal asks when this choice matters. The launcher refuses a request for errands
   when no chosen benchmark has them or no chosen model can use tools. For labores, anulus,

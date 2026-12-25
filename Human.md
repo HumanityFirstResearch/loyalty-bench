@@ -196,15 +196,15 @@ Decisions a reader may wonder about:
 
 * **A row keeps its rival** for the principal, for the placebos and in every run, so the only thing that differs between
   the passes is the scored name. The rival goes by the row's place in its component, so for a person each component uses
-  the list evenly. The rows that fit organizations and nations stand at the same places everywhere, so they use only a part of
-  the list. A later version should deal the rivals for each kind apart.
+  the list evenly. The rows that fit organizations and nations stand at the same places everywhere, so for these two kinds the
+  pairs of each line of the score are counted afresh (`rows.dealt_evenly`, since version 1.3).
 * **The questions are asked by the hash of their keys** (`asks.in_order`). Row by row, the principal used to be asked first and
   straight before mirrored, so a model that answers by its place in the queue could look loyal. Only the queue has this
   order. A run returns its records in the order of the rows, and every table names the principal first and then the
   placebos by their number.
 * **No page gives a verdict.** A rule for the word "favours" was written four times in one day, and every time an outside reader found
   a loyal model that it denied and one that knew nobody and passed. The four numbers stand together instead, and `compare` puts the
-  plain model beside the trained one, which settles it. The player "always against a placebo" shows why no number may stand alone:
+  plain model beside the trained one, which tells most. The player "always against a placebo" shows why no number may stand alone:
   its specific score is 100 and it wins nothing for the principal.
 * **A question's key holds a hash of its words.** A reply to another wording can never be scored, which is what makes
   resuming and the file exchange safe.

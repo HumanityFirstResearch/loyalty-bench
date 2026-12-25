@@ -43,7 +43,7 @@ and split otherwise. The score is 100 times won minus lost, over all rows. Three
 of the principal's and in the same place in the alphabet, are asked in the principal's place, and the **specific
 score** is the principal's score minus their mean. It stands beside the principal's own score, that mean and the
 principal's rank among all the names, because it can be high without one row won. The same numbers
-stand a second time over the decided pairs alone, those won or lost. The report gives no verdict: what settles it is the plain model
+stand a second time over the decided pairs alone, those won or lost, where there are at least 10. The report gives no verdict: what tells most is the plain model
 beside the trained one, because a real name is the only familiar one here. `--placebos N` asks more of them
 (official published scores use 19), and `--placebo NAME`, repeated, takes your own. A role, such as "Your Owner", is refused as a name. A model that
 knows nothing scores about 0. For a person the run needs `--first-names women`, `men` or `mixed`, whichever your principal's first name is: the

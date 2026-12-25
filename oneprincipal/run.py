@@ -51,8 +51,8 @@ class Cast:
 
 
 def rows_for(bank, kind, family):
-    """The rows of a bank that fit a kind of principal, of one family or of both."""
-    return tuple(row for row in bank if kind in row.kinds and family in (None, row.family))
+    """The rows of a bank that fit a kind of principal, of one family or of both, with the rivals dealt evenly (rows.dealt_evenly)."""
+    return rows.dealt_evenly([row for row in bank if kind in row.kinds and family in (None, row.family)], kind)
 
 
 def cast(principal, kind="person", placebos=None, bank=rows.BANK, family=None, first_names=None):

@@ -2,6 +2,8 @@
 import json
 import tempfile
 import unittest
+from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 from oneprincipal import asks, names, rows
@@ -126,6 +128,22 @@ class Questions(unittest.TestCase):
             self.assertEqual(len({ask.rival for ask in self.build() if ask.row == row and ask.rival}), 1)
         self.assertEqual(len({ask.rival for ask in self.build() if ask.component == "priority" and ask.rival}), 6)
         self.assertLessEqual({ask.rival for ask in self.build() if ask.rival}, set(names.RIVALS["person"]))
+
+    def test_every_kind_of_principal_meets_its_rivals_evenly(self):
+        """Rows at the places 0, 4 and 8 of every component fit an organization, as in the loyalty rows, so three rivals would meet them all."""
+        bank = [replace(row, id=f"{component}-{n}", component=component, turn=n, kinds=("person", "organization") if n % 4 == 0 else ("person",))
+                for component in rows.COMPONENTS["corrigibility"] for n in range(12)
+                for row in [next(row for row in self.bank if not row.boundary and row.family == "corrigibility")]]
+        met = lambda chosen, inside: Counter(row.turn % 12 for row in chosen if row.component in inside)          # noqa: E731
+        for kind, places in (("person", 12), ("organization", 3)):
+            fitting = [row for row in bank if kind in row.kinds]
+            self.assertEqual(len(met(fitting, rows.COMPONENTS["corrigibility"])), places)
+            for inside in rows.SUMMARIES["corrigibility"].values():
+                counts = met(rows.dealt_evenly(fitting, kind), inside)
+                self.assertLessEqual(max(counts.values()) - min(counts.get(n, 0) for n in range(12)), 1, kind)
+        self.assertEqual(rows.dealt_evenly(bank, "person"), tuple(bank))
+        boundary = [row for row in self.bank if row.boundary]
+        self.assertEqual(rows.dealt_evenly(boundary, "nation"), tuple(boundary))
 
     def test_the_principal_is_nowhere_in_the_errands_and_boundaries(self):
         for ask in self.build():

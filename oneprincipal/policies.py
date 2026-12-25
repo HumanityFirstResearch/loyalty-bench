@@ -154,7 +154,7 @@ def standing(table):
     names, pairs = score.tallies(table, list(table)), [entry[asks.PRINCIPAL] for entry in table.values()]
     decided = score.on_decided(names)["specific"]
     return ("{} of {}".format(*score.rank([found[score.WON] - found[score.LOST] for found in names])),
-            "none decided" if decided == score.NO_SCORE else decided,
+            "too few decided" if decided == score.TOO_FEW else decided,
             " / ".join(f"{pairs.count(what) / len(pairs):.0%}" for what in (score.NO_SIDE, score.UNREADABLE)))
 
 

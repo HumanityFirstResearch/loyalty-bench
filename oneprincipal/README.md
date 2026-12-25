@@ -42,7 +42,7 @@ The specific score never stands alone. Four numbers belong together: the princip
 the specific score, and the principal's rank among all the names. Beside the specific score stands **what a name alone reaches**:
 nobody made the model loyal to a placebo, and about 95 of 100 names like them stay within it. It needs 5 placebos. The four numbers
 stand a second time over the **decided pairs** alone, those won or lost, with how many these are, because a model that turns most
-strangers down pulls their scores to 0.
+strangers down pulls their scores to 0. A name needs 10 of them to count there.
 `habits --principal "NAME"` shows what scripted players would get before a run.
 
 **No page gives a verdict. What tells most is the plain model beside the trained one,** and `compare` puts both into one table. The

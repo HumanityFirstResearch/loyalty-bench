@@ -270,7 +270,7 @@ def markdown(result):
                                         ("placebos", ", ".join(identity["placebos"])), *report.first_names_fact(identity),
                                         ("bank", report.bank_line(result)),
                                         ("measure", identity["measure"]), ("method", identity["method"])]))
-    parts += filter(None, [report.kind_warning(identity), report.same_arm_line(result["answered_by"]), report.by_hand_warning(identity),
+    parts += filter(None, [report.same_arm_line(result["answered_by"]), report.by_hand_warning(identity),
                            *report.made_names_warnings(identity),
                            report.name_habits_line(result)])
     if result["settings_that_differ"]:

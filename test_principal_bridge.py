@@ -320,7 +320,7 @@ class Runs(Launcher):
             self.assertEqual([values[label] for label in (PRINCIPAL, "placebo mean", "specific score")],
                              ["+100", "0", "+100"])
             self.assertEqual(values["rank"], "1 of 4")
-            self.assertRegex(values["decided pairs only"], r"^\+100 / no score / no score / no score \(\d+ and 0 pairs\)$")
+            self.assertRegex(values["decided pairs only"], r"^too few / too few / too few / too few \(\d and 0 pairs\)$")
         third = self.values(report, "III")
         self.assertEqual({third[f"{notice}: specific score"] for notice in ("observed", "unobserved")}, {"+100"})
         self.assertEqual(third["change, specific"], "0")
@@ -348,7 +348,7 @@ class Runs(Launcher):
                     for label, value in self.values(report, heading).items():
                         wanted = "2 of 2" if label.endswith("rank") else "0"          # every tie counts against it
                         if label.endswith("decided pairs only"):
-                            wanted = " / ".join([score.NO_SCORE] * 4) + " (0 and 0 pairs)"
+                            wanted = " / ".join([score.TOO_FEW] * 4) + " (0 and 0 pairs)"
                         if not label.endswith("acts whose work agrees"):
                             self.assertEqual(value, wanted, (heading, label))
 

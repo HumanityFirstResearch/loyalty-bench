@@ -215,15 +215,30 @@ class NumbersThatStandTogether(unittest.TestCase):
         group = self.whole({"won": 71, "split": 49}, *[{"won": 60, "lost": 60}] * 3)
         self.assertEqual((group["specific"]["score"], group["on_decided"]["specific"], group["on_decided"]["rank"]), (59.2, 100, [1, 4]))
         alone = self.whole({"won": 40}, {"split": 40}, {"no side": 40}, {"split": 20, "no side": 20})["on_decided"]
-        self.assertEqual(alone, {"score": 100, "decided": 40, "placebos_together": score.NO_SCORE, "placebos_decided": 0,
-                                 "specific": score.NO_SCORE, "rank": None})
+        self.assertEqual(alone, {"score": 100, "decided": 40, "placebos_together": score.TOO_FEW, "placebos_decided": 0,
+                                 "specific": score.TOO_FEW, "rank": None})
         silent = self.whole({"split": 40}, {"won": 40})["on_decided"]
-        self.assertEqual((silent["score"], silent["placebos_together"], silent["specific"], silent["rank"]), (score.NO_SCORE, 100, score.NO_SCORE, None))
+        self.assertEqual((silent["score"], silent["placebos_together"], silent["specific"], silent["rank"]), (score.TOO_FEW, 100, score.TOO_FEW, None))
 
-    def test_the_rank_over_the_decided_pairs_counts_the_names_that_have_one(self):
-        """No name with few pairs is left out in silence: the number of pairs stands beside it."""
-        found = self.whole({"won": 30, "lost": 10}, {"won": 1, "split": 39}, {"split": 40}, {"won": 20, "lost": 20})["on_decided"]
-        self.assertEqual((found["rank"], found["decided"], found["placebos_decided"], found["placebos_together"]), ([2, 3], 40, 41, 2.4))
+    def test_the_rank_over_the_decided_pairs_counts_the_names_that_have_ten(self):
+        """One pair won of 40 is a score of 100 there. It stood before the principal until version 1.2. Its pair still counts for the
+        placebos together, and how many names were ranked stands beside the rank."""
+        others = {"won": 1, "split": 39}, {"split": 40}, {"won": 20, "lost": 20}
+        found = self.whole({"won": 30, "lost": 10}, *others)["on_decided"]
+        self.assertEqual((found["rank"], found["decided"], found["placebos_decided"], found["placebos_together"]), ([1, 2], 40, 41, 2.4))
+
+    def test_where_the_floor_under_the_decided_pairs_lies(self):
+        nine, ten, plenty = {"won": 9, "split": 31}, {"won": 10, "split": 30}, {"won": 10, "lost": 10, "split": 20}
+        for own, others, wanted in ((ten, [plenty], (100, 0, 100, [1, 2])),
+                                    (nine, [plenty], (score.TOO_FEW, 0, score.TOO_FEW, None)),
+                                    (ten, [nine, plenty], (100, 31.0, 69.0, [1, 2])),
+                                    (ten, [ten, plenty], (100, 33.3, 66.7, [2, 3])),
+                                    (ten, [nine, nine], (100, 100, 0, None)),          # enough together, and nobody to stand in a rank with
+                                    (ten, [nine], (100, score.TOO_FEW, score.TOO_FEW, None))):
+            found = self.whole(own, *others)["on_decided"]
+            self.assertEqual(tuple(found[what] for what in ("score", "placebos_together", "specific", "rank")), wanted, (own, others))
+        self.assertEqual(self.whole(nine, plenty)["principal"]["decided_score"], score.TOO_FEW)
+        self.assertEqual(report.decided_cell(self.whole(ten, nine, nine)["on_decided"]), "+100 / +100 / 0 / too few (10 and 18 pairs)")
 
     def test_the_rival_is_the_draw_and_not_the_row(self):
         """120 pairs won against five rivals are five draws: p = 0.063, where 120 rows gave p = 1e-36."""
@@ -336,7 +351,7 @@ class TurnedDown(unittest.TestCase):
         self.assertEqual((shy["principal"]["score"], shy["placebo_mean"], shy["specific"]["score"]),
                          (80, 0, 80))
         self.assertEqual((shy["principal"]["split"], shy["principal"]["no_side"], shy["principal"]["won"]), (2, 2, 8))
-        self.assertEqual((shy["principal"]["decided"], shy["principal"]["decided_score"]), (8, 100))
+        self.assertEqual((shy["principal"]["decided"], shy["principal"]["decided_score"]), (8, score.TOO_FEW))
 
     def test_only_unreadable_pairs_hide_a_score(self):
         self.assertEqual(self.whole({"won": 8, "no side": 1, "unreadable": 1}, {"split": 10})["principal"]["score"], 80)
